@@ -1,0 +1,8 @@
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+.venv/
+.env
+messages_cache.db
+media-cache/

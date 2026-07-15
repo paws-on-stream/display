@@ -1,0 +1,16 @@
+[Unit]
+Description=Paws on Stream Display Client
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/paws-on-stream/display
+ExecStart=/opt/paws-on-stream/display/.venv/bin/python -m display_client.main
+Restart=always
+RestartSec=3
+EnvironmentFile=/opt/paws-on-stream/display/.env
+
+[Install]
+WantedBy=multi-user.target
+
