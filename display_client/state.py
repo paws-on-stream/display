@@ -8,6 +8,7 @@ class RuntimeState:
     mode: str = "running"
     pause_timestamp: datetime | None = None
     killswitch_timestamp: datetime | None = None
+    clear_requested: bool = False
 
 
 class StateManager:
@@ -21,6 +22,7 @@ class StateManager:
                 mode=self._state.mode,
                 pause_timestamp=self._state.pause_timestamp,
                 killswitch_timestamp=self._state.killswitch_timestamp,
+                clear_requested=self._state.clear_requested,
             )
 
     def pause(self) -> RuntimeState:
@@ -31,6 +33,7 @@ class StateManager:
                 mode=self._state.mode,
                 pause_timestamp=self._state.pause_timestamp,
                 killswitch_timestamp=self._state.killswitch_timestamp,
+                clear_requested=self._state.clear_requested,
             )
 
     def resume(self) -> RuntimeState:
@@ -40,16 +43,19 @@ class StateManager:
                 mode=self._state.mode,
                 pause_timestamp=self._state.pause_timestamp,
                 killswitch_timestamp=self._state.killswitch_timestamp,
+                clear_requested=self._state.clear_requested,
             )
 
     def activate_killswitch(self) -> RuntimeState:
         with self._lock:
             self._state.mode = "killswitched"
             self._state.killswitch_timestamp = datetime.now(tz=UTC)
+            self._state.clear_requested = True
             return RuntimeState(
                 mode=self._state.mode,
                 pause_timestamp=self._state.pause_timestamp,
                 killswitch_timestamp=self._state.killswitch_timestamp,
+                clear_requested=self._state.clear_requested,
             )
 
     def reset_killswitch(self) -> RuntimeState:
@@ -59,4 +65,21 @@ class StateManager:
                 mode=self._state.mode,
                 pause_timestamp=self._state.pause_timestamp,
                 killswitch_timestamp=self._state.killswitch_timestamp,
+                clear_requested=self._state.clear_requested,
             )
+
+    def request_clear(self) -> RuntimeState:
+        with self._lock:
+            self._state.clear_requested = True
+            return RuntimeState(
+                mode=self._state.mode,
+                pause_timestamp=self._state.pause_timestamp,
+                killswitch_timestamp=self._state.killswitch_timestamp,
+                clear_requested=True,
+            )
+
+    def consume_clear_request(self) -> bool:
+        with self._lock:
+            requested = self._state.clear_requested
+            self._state.clear_requested = False
+            return requested

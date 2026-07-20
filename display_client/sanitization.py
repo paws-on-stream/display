@@ -3,7 +3,7 @@ import unicodedata
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
-from display_client.types import DisplayMessage
+from display_client.models import DisplayMessage
 
 LOGGER = logging.getLogger(__name__)
 ALLOWED_MEDIA_TYPES = {"text", "photo", "gif", "sticker"}
@@ -57,7 +57,7 @@ def sanitize_message_payload(
         allowed_hosts=allowed_media_hosts,
     )
 
-    display_name = sanitize_text(payload.get("display_name", "Anonymous"), max_len=64)
+    display_name = sanitize_text(_extract_display_name(payload), max_len=64)
     if not display_name:
         display_name = "Anonymous"
 
@@ -92,7 +92,7 @@ def sanitize_media_url(url: object, *, allowed_hosts: tuple[str, ...]) -> str:
         return ""
     if not parsed.netloc:
         return ""
-    if allowed_hosts and parsed.hostname not in set(allowed_hosts):
+    if not allowed_hosts or parsed.hostname not in set(allowed_hosts):
         return ""
     return parsed.geturl()
 
@@ -122,3 +122,17 @@ def _is_allowed_char(ch: str) -> bool:
         return True
     category = unicodedata.category(ch)
     return category not in {"Cc", "Cf"}
+
+
+def _extract_display_name(payload: dict) -> str:
+    direct = payload.get("display_name")
+    if direct:
+        return str(direct)
+
+    participant = payload.get("participant")
+    if isinstance(participant, dict):
+        nested = participant.get("display_name")
+        if nested:
+            return str(nested)
+
+    return "Anonymous"

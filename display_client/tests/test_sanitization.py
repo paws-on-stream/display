@@ -13,9 +13,10 @@ def test_sanitize_text_removes_control_chars_and_truncates():
 
 def test_sanitize_media_url_only_http_https():
     assert sanitize_media_url("javascript:alert(1)", allowed_hosts=()) == ""
-    assert sanitize_media_url("http://example.com/a.png", allowed_hosts=()) == (
-        "http://example.com/a.png"
-    )
+    assert sanitize_media_url("http://example.com/a.png", allowed_hosts=()) == ""
+    assert sanitize_media_url(
+        "http://example.com/a.webp", allowed_hosts=("example.com",)
+    ) == ("http://example.com/a.webp")
 
 
 def test_sanitize_message_payload_rejects_missing_id():
@@ -36,3 +37,16 @@ def test_sanitize_message_payload_accepts_valid_message():
     assert msg.message_id == "123"
     assert msg.display_name == "Fox"
     assert msg.content == "Hi there"
+
+
+def test_sanitize_message_payload_uses_nested_participant_display_name():
+    payload = {
+        "id": "abc-123",
+        "participant": {"display_name": "NestedFox"},
+        "content": "Hello",
+        "media_type": "text",
+        "created_at": "2026-07-15T12:00:00Z",
+    }
+    msg = sanitize_message_payload(payload)
+    assert msg is not None
+    assert msg.display_name == "NestedFox"

@@ -32,3 +32,22 @@ def test_regie_pause_resume_flow():
     resume_resp = client.post("/api/resume", headers=headers)
     assert resume_resp.status_code == 200
     assert state.snapshot().mode == "running"
+
+
+def test_regie_health_and_clear_are_signalled():
+    state = StateManager()
+    app = create_regie_app(
+        state_manager=state,
+        killswitch_token="secret",
+        on_clear=lambda: None,
+        health_provider=lambda: {"renderer_ready": True, "theme": "east13"},
+    )
+    client = TestClient(app)
+
+    assert client.get("/health").json()["theme"] == "east13"
+    response = client.post(
+        "/api/clear",
+        headers={"X-Killswitch-Token": "secret"},
+    )
+    assert response.status_code == 200
+    assert state.consume_clear_request() is True

@@ -1,8 +1,9 @@
 import sqlite3
+import time
 from collections.abc import Iterable
 from pathlib import Path
 
-from display_client.types import DisplayMessage
+from display_client.models import DisplayMessage
 
 
 class MessageCache:
@@ -36,6 +37,41 @@ class MessageCache:
                 CREATE TABLE IF NOT EXISTS state (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pending_display_acks (
+                    message_id TEXT PRIMARY KEY,
+                    duration_actual INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at REAL NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
+            columns = {
+                row[1]
+                for row in conn.execute(
+                    "PRAGMA table_info(pending_display_acks)"
+                ).fetchall()
+            }
+            if "next_attempt_at" not in columns:
+                conn.execute(
+                    """
+                    ALTER TABLE pending_display_acks
+                    ADD COLUMN next_attempt_at REAL NOT NULL DEFAULT 0
+                    """
+                )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS pending_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_type TEXT NOT NULL,
+                    occurred_at TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    next_attempt_at REAL NOT NULL DEFAULT 0
                 )
                 """
             )
@@ -101,10 +137,100 @@ class MessageCache:
                 "UPDATE cached_messages SET displayed=1 WHERE message_id=?",
                 (message_id,),
             )
+            conn.execute(
+                "DELETE FROM pending_display_acks WHERE message_id=?",
+                (message_id,),
+            )
+
+    def queue_display_ack(self, message_id: str, duration_actual: int) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO pending_display_acks (message_id, duration_actual)
+                VALUES (?, ?)
+                ON CONFLICT(message_id) DO UPDATE SET
+                    duration_actual=excluded.duration_actual
+                """,
+                (message_id, max(0, int(duration_actual))),
+            )
+
+    def get_pending_display_acks(self, limit: int = 20) -> list[tuple[str, int]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT message_id, duration_actual
+                FROM pending_display_acks
+                WHERE next_attempt_at <= ?
+                ORDER BY created_at, message_id
+                LIMIT ?
+                """,
+                (time.time(), max(1, limit)),
+            ).fetchall()
+        return [(str(row[0]), int(row[1])) for row in rows]
+
+    def record_display_ack_failure(self, message_id: str) -> None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT attempts FROM pending_display_acks WHERE message_id=?",
+                (message_id,),
+            ).fetchone()
+            attempts = int(row[0]) + 1 if row else 1
+            delay = min(60, 2 ** min(attempts, 5))
+            conn.execute(
+                """
+                UPDATE pending_display_acks
+                SET attempts=?, next_attempt_at=?
+                WHERE message_id=?
+                """,
+                (attempts, time.time() + delay, message_id),
+            )
 
     def clear_messages(self) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM cached_messages")
+            conn.execute("DELETE FROM pending_display_acks")
+
+    def queue_event(self, event_type: str, occurred_at: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO pending_events (event_type, occurred_at) VALUES (?, ?)",
+                (event_type, occurred_at),
+            )
+
+    def get_pending_events(self, limit: int = 10) -> list[tuple[int, str, str]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, event_type, occurred_at
+                FROM pending_events
+                WHERE next_attempt_at <= ?
+                ORDER BY id
+                LIMIT ?
+                """,
+                (time.time(), max(1, limit)),
+            ).fetchall()
+        return [(int(row[0]), str(row[1]), str(row[2])) for row in rows]
+
+    def mark_event_sent(self, event_id: int) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM pending_events WHERE id=?", (event_id,))
+
+    def record_event_failure(self, event_id: int) -> None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT attempts FROM pending_events WHERE id=?",
+                (event_id,),
+            ).fetchone()
+            attempts = int(row[0]) + 1 if row else 1
+            delay = min(60, 2 ** min(attempts, 5))
+            conn.execute(
+                """
+                UPDATE pending_events
+                SET attempts=?, next_attempt_at=?
+                WHERE id=?
+                """,
+                (attempts, time.time() + delay, event_id),
+            )
 
     def set_state(self, key: str, value: str) -> None:
         with self._connect() as conn:

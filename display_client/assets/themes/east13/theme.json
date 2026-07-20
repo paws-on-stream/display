@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "name": "east13",
+  "canvas": { "background_color": "#333333" },
+  "fonts": { "default": { "file": "freesansbold.ttf", "size": 24 } },
+  "chat": {
+    "position": { "x": 40, "y": 40 },
+    "scale": 0.6,
+    "max_width": 700,
+    "max_visible_messages": 1,
+    "gap_between_messages": 16,
+    "background": {
+      "color": "#a5f2fb",
+      "frame": { "top": "chat-top.png", "middle": "chat-middle.png", "bottom": "chat-bottom.png" },
+      "padding": { "x": 45, "y": 0 }
+    },
+    "template": {
+      "elements": [
+        { "field": "display_name", "style": "name", "margin_bottom": 4 },
+        { "field": "content", "style": "message", "margin_bottom": 10 },
+        { "field": "media", "style": "media" }
+      ]
+    },
+    "styles": {
+      "name": { "color": "#7c5cff", "font_size": 26, "bold": true },
+      "message": { "color": "#000000", "font_size": 24, "wrap": true, "line_spacing": 4 },
+      "media": { "alignment": "center", "max_width": 600, "max_height": 300 }
+    },
+    "animation": { "fade_in_ms": 300, "hold_ms": null, "fade_out_ms": 300 }
+  },
+  "ticker": {
+    "position": { "x": 40, "y": -120 },
+    "width": -80,
+    "scale": 0.6,
+    "background": { "color": "#1f2b3a" },
+    "text": { "color": "#ffffff", "font_size": 24 },
+    "padding": { "x": 45, "y": 8 },
+    "separator": "  •  "
+  },
+  "luma": { "mode": "opaque-content" }
+}

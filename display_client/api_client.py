@@ -2,8 +2,8 @@ from datetime import datetime
 
 import httpx
 
+from display_client.models import DisplayMessage, DisplaySettings
 from display_client.sanitization import sanitize_messages
-from display_client.types import DisplayMessage, DisplaySettings
 
 
 class DisplayApiClient:
@@ -93,11 +93,26 @@ class DisplayApiClient:
         )
         return messages, max(1, poll_after)
 
-    def mark_displayed(self, message_id: str) -> None:
-        payload = {"device_id": self.device_id}
+    def mark_displayed(self, message_id: str, *, display_duration_actual: int) -> None:
+        payload = {
+            "device_id": self.device_id,
+            "display_duration_actual": max(0, int(display_duration_actual)),
+        }
         resp = self.client.post(
             f"{self.base_url}/api/v1/messages/{message_id}/displayed/",
             headers=self._headers,
             json=payload,
+        )
+        resp.raise_for_status()
+
+    def report_display_event(self, event_type: str, *, occurred_at: str) -> None:
+        resp = self.client.post(
+            f"{self.base_url}/api/v1/events/killswitch/",
+            headers=self._headers,
+            json={
+                "device_id": self.device_id,
+                "event_type": event_type,
+                "occurred_at": occurred_at,
+            },
         )
         resp.raise_for_status()

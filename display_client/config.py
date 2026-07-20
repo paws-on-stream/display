@@ -22,6 +22,9 @@ class AppConfig:
     killswitch_token: str
     theme_dir: Path
     allowed_media_hosts: tuple[str, ...]
+    display_index: int
+    luma_display_index: int
+    luma_mode: bool
 
 
 def load_config() -> AppConfig:
@@ -42,6 +45,9 @@ def load_config() -> AppConfig:
         killswitch_token=config("KILLSWITCH_TOKEN", default="change-me"),
         theme_dir=Path(config("THEME_DIR", default="./display_client/assets/themes")),
         allowed_media_hosts=_parse_hosts(config("ALLOWED_MEDIA_HOSTS", default="")),
+        display_index=config("DISPLAY_INDEX", cast=int, default=0),
+        luma_display_index=config("LUMA_DISPLAY_INDEX", cast=int, default=1),
+        luma_mode=config("LUMA_MODE", cast=bool, default=True),
     )
 
 
