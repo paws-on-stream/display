@@ -1,5 +1,8 @@
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
+from types import SimpleNamespace
 
+import httpx
 import pygame
 import pytest
 from PIL import Image
@@ -38,11 +41,109 @@ def _message(message_id: str, seconds_ago: int = 0) -> DisplayMessage:
     )
 
 
+def _webp_bytes(
+    *,
+    size: tuple[int, int] = (8, 8),
+    color: tuple[int, int, int, int] = (255, 0, 0, 255),
+) -> bytes:
+    output = BytesIO()
+    Image.new("RGBA", size, color).save(output, format="WEBP", lossless=True)
+    return output.getvalue()
+
+
 def test_renderer_enqueues_messages():
     renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
     renderer.enqueue_messages([_message("1"), _message("2")])
     displayed = renderer.update(duration_sec=100, mode="chat")
     assert displayed == []
+
+
+def test_segmented_vertical_frame_tiles_middle_and_keeps_cap_heights():
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    top = pygame.Surface((2, 2), pygame.SRCALPHA)
+    middle = pygame.Surface((2, 2), pygame.SRCALPHA)
+    bottom = pygame.Surface((2, 3), pygame.SRCALPHA)
+    top.fill((255, 0, 0, 255))
+    middle.set_at((0, 0), (0, 255, 0, 255))
+    middle.set_at((0, 1), (0, 0, 255, 255))
+    bottom.fill((255, 255, 0, 255))
+
+    panel = renderer._build_framed_panel(
+        width=6,
+        height=10,
+        frame_assets=(top, middle, bottom),
+    )
+
+    assert panel.get_height() == 10
+    assert panel.get_at((0, 0))[:3] == (255, 0, 0)
+    assert panel.get_at((0, 2))[:3] == (0, 255, 0)
+    assert panel.get_at((0, 3))[:3] == (0, 0, 255)
+    assert panel.get_at((0, 4))[:3] == (0, 255, 0)
+    assert panel.get_at((0, 7))[:3] == (255, 255, 0)
+
+
+def test_crawling_speed_preserves_legacy_velocity_at_50_hz():
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True, render_fps=50)
+    entry = SimpleNamespace(
+        text_surface=pygame.Surface((10, 10), pygame.SRCALPHA),
+        offset_x=100.0,
+    )
+
+    renderer._build_ticker_panel([entry], panel_w=200, scroll_speed_px=3)
+
+    assert entry.offset_x == pytest.approx(96.4)
+
+
+def test_crawling_skips_and_acknowledges_non_text_messages(monkeypatch):
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    renderer._targets = [
+        type(
+            "Target",
+            (),
+            {
+                "luma_mode": False,
+                "fill": lambda self, color: None,
+                "blit": lambda self, surface, pos: None,
+                "present": lambda self: None,
+                "get_width": lambda self: 200,
+                "get_height": lambda self: 100,
+            },
+        )()
+    ]
+    renderer._screen = renderer._targets[0]
+    messages = [
+        DisplayMessage(
+            message_id=media_type,
+            display_name="Fox",
+            content="caption",
+            media_type=media_type,
+            media_url="https://media.example/item.webp",
+            sticker_emoji="☕" if media_type == "sticker" else "",
+            created_at=datetime.now(tz=UTC),
+        )
+        for media_type in ("photo", "gif", "sticker")
+    ]
+    messages.append(_message("text"))
+    renderer.enqueue_messages(messages)
+    rendered_texts = []
+
+    def render_text(text, color=None):
+        rendered_texts.append(text)
+        return pygame.Surface((10, 10), pygame.SRCALPHA)
+
+    monkeypatch.setattr(renderer, "_render_text_surface", render_text)
+
+    displayed = renderer.update(
+        duration_sec=100,
+        mode="crawling",
+        scroll_speed_px=0,
+    )
+
+    assert displayed == [("photo", 0), ("gif", 0), ("sticker", 0)]
+    assert rendered_texts == ["Fox: Hello"]
+    assert [entry.message.message_id for entry in renderer._ticker_active_entries] == [
+        "text"
+    ]
 
 
 def test_renderer_requests_shutdown_for_window_close(monkeypatch):
@@ -96,6 +197,187 @@ def test_renderer_decodes_animated_webp_with_frame_durations(tmp_path):
 
     assert len(frames) == 2
     assert [frame[2] for frame in frames] == [80, 120]
+    renderer.stop()
+
+
+def test_renderer_decodes_static_webp_and_preserves_alpha(tmp_path):
+    path = tmp_path / "static.webp"
+    path.write_bytes(_webp_bytes(color=(12, 34, 56, 77)))
+    renderer = DisplayRenderer(theme=_theme(), media_cache_dir=tmp_path / "cache")
+
+    frames = renderer._fetch_webp_frames(str(path))
+
+    assert len(frames) == 1
+    assert frames[0][1] == (8, 8)
+    assert frames[0][0][3] == 77
+    renderer.stop()
+
+
+@pytest.mark.parametrize("content_type", [None, "image/png", "IMAGE/PNG"])
+def test_renderer_requires_webp_mime_type(monkeypatch, tmp_path, content_type):
+    headers = {} if content_type is None else {"content-type": content_type}
+    response = httpx.Response(
+        200,
+        headers=headers,
+        content=_webp_bytes(),
+        request=httpx.Request("GET", "https://media.example/a.webp"),
+    )
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: response)
+    renderer = DisplayRenderer(
+        theme=_theme(),
+        media_cache_dir=tmp_path / "cache",
+        allowed_media_hosts=("media.example",),
+    )
+
+    with pytest.raises(ValueError, match="content type"):
+        renderer._fetch_webp_frames("https://media.example/a.webp")
+
+    renderer.stop()
+
+
+def test_renderer_accepts_webp_mime_with_parameters(monkeypatch, tmp_path):
+    response = httpx.Response(
+        200,
+        headers={"content-type": "Image/WebP; charset=binary"},
+        content=_webp_bytes(),
+        request=httpx.Request("GET", "https://media.example/a.webp"),
+    )
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: response)
+    renderer = DisplayRenderer(
+        theme=_theme(),
+        media_cache_dir=tmp_path / "cache",
+        allowed_media_hosts=("media.example",),
+    )
+
+    frames = renderer._fetch_webp_frames("https://media.example/a.webp")
+
+    assert len(frames) == 1
+    renderer.stop()
+
+
+def test_renderer_rejects_redirects(monkeypatch, tmp_path):
+    response = httpx.Response(
+        302,
+        headers={"location": "https://media.example/final.webp"},
+        request=httpx.Request("GET", "https://media.example/a.webp"),
+    )
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: response)
+    renderer = DisplayRenderer(
+        theme=_theme(),
+        media_cache_dir=tmp_path / "cache",
+        allowed_media_hosts=("media.example",),
+    )
+
+    with pytest.raises(ValueError, match="redirects"):
+        renderer._fetch_webp_frames("https://media.example/a.webp")
+
+    renderer.stop()
+
+
+def test_renderer_rejects_oversized_remote_response(monkeypatch, tmp_path):
+    response = httpx.Response(
+        200,
+        headers={"content-type": "image/webp"},
+        content=b"x" * (10 * 1024 * 1024 + 1),
+        request=httpx.Request("GET", "https://media.example/large.webp"),
+    )
+    monkeypatch.setattr(httpx, "get", lambda *args, **kwargs: response)
+    renderer = DisplayRenderer(
+        theme=_theme(),
+        media_cache_dir=tmp_path / "cache",
+        allowed_media_hosts=("media.example",),
+    )
+
+    with pytest.raises(ValueError, match="10 MB"):
+        renderer._fetch_webp_frames("https://media.example/large.webp")
+
+    renderer.stop()
+
+
+def test_renderer_rejects_oversized_cached_or_local_file(tmp_path):
+    path = tmp_path / "large.webp"
+    path.write_bytes(b"x" * (10 * 1024 * 1024 + 1))
+    renderer = DisplayRenderer(theme=_theme(), media_cache_dir=tmp_path / "cache")
+
+    with pytest.raises(ValueError, match="10 MB"):
+        renderer._fetch_webp_frames(str(path))
+
+    renderer.stop()
+
+
+def test_renderer_rejects_excessive_dimensions(tmp_path):
+    path = tmp_path / "wide.webp"
+    path.write_bytes(_webp_bytes(size=(1281, 1)))
+    renderer = DisplayRenderer(theme=_theme(), media_cache_dir=tmp_path / "cache")
+
+    with pytest.raises(ValueError, match="1280x1280"):
+        renderer._fetch_webp_frames(str(path))
+
+    renderer.stop()
+
+
+def test_renderer_rejects_animation_over_ten_seconds(tmp_path):
+    path = tmp_path / "long.webp"
+    first = Image.new("RGBA", (2, 2), (255, 0, 0, 255))
+    second = Image.new("RGBA", (2, 2), (0, 255, 0, 255))
+    first.save(
+        path,
+        format="WEBP",
+        save_all=True,
+        append_images=[second],
+        duration=[6000, 6000],
+        loop=0,
+        lossless=True,
+    )
+    renderer = DisplayRenderer(theme=_theme(), media_cache_dir=tmp_path / "cache")
+
+    with pytest.raises(ValueError, match="10 seconds"):
+        renderer._fetch_webp_frames(str(path))
+
+    renderer.stop()
+
+
+def test_renderer_rejects_animation_over_150_frames(tmp_path):
+    path = tmp_path / "many-frames.webp"
+    frames = [
+        Image.new("RGBA", (2, 2), (index, 255 - index, index // 2, 255))
+        for index in range(151)
+    ]
+    frames[0].save(
+        path,
+        format="WEBP",
+        save_all=True,
+        append_images=frames[1:],
+        duration=20,
+        loop=0,
+        lossless=True,
+    )
+    renderer = DisplayRenderer(theme=_theme(), media_cache_dir=tmp_path / "cache")
+
+    with pytest.raises(ValueError, match="150 frames"):
+        renderer._fetch_webp_frames(str(path))
+
+    renderer.stop()
+
+
+@pytest.mark.parametrize(
+    ("host", "allowed", "error"),
+    [
+        ("blocked.example", ("media.example",), "not allowed"),
+        ("127.0.0.1", ("127.0.0.1",), "private or local"),
+        ("169.254.1.2", ("169.254.1.2",), "private or local"),
+    ],
+)
+def test_renderer_rejects_unsafe_media_hosts(host, allowed, error, tmp_path):
+    renderer = DisplayRenderer(
+        theme=_theme(),
+        media_cache_dir=tmp_path / "cache",
+        allowed_media_hosts=allowed,
+    )
+
+    with pytest.raises(ValueError, match=error):
+        renderer._validate_media_host(host)
+
     renderer.stop()
 
 

@@ -62,6 +62,16 @@ def sanitize_message_payload(
         display_name = "Anonymous"
 
     sticker_emoji = sanitize_text(payload.get("sticker_emoji", ""), max_len=16)
+    if media_type in {"photo", "gif"} and not media_url:
+        LOGGER.warning(
+            "Rejected %s message without valid WebP URL id=%s",
+            media_type,
+            message_id,
+        )
+        return None
+    if media_type == "sticker" and not media_url and not sticker_emoji:
+        LOGGER.warning("Rejected sticker without media or emoji id=%s", message_id)
+        return None
 
     return DisplayMessage(
         message_id=message_id,

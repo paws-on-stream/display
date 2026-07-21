@@ -55,7 +55,7 @@ Header: `X-Killswitch-Token: <token>`
 - `GET /health`
 - `GET /readiness`
 
-## Theme-Schema v2 und Pygame-Templates
+## Theme-Schema v2/v3 und Pygame-Templates
 
 Jedes Theme liegt vollständig in einem eigenen Ordner. Bilder und Fonts werden
 relativ zur `theme.json` aufgelöst:
@@ -120,6 +120,42 @@ Beispiel:
 Wenn Frame-Assets fehlen oder nicht geladen werden können, fällt der Renderer
 automatisch auf Farbbubbles zurück.
 
+Lokale v2-Themes bleiben unterstützt. Zentrale Themes verwenden Schema v3 und
+werden vollständig geprüft und erst danach atomar unter `THEME_CACHE_DIR`
+aktiviert. Die letzte gültige Version bleibt erhalten. Die Fallback-Reihenfolge
+ist: zentrale Version, gecachte Version desselben Themes, lokales `east13`,
+lokales `east-default`. Für zentrale Themes sind Frame-Assets verpflichtend.
+
+Der erwartete Settings-Vertrag des Web-Backends ist entweder flach:
+
+```json
+{
+  "overlay_theme": "east13",
+  "overlay_theme_version": "3.0.0",
+  "overlay_theme_manifest_url": "https://themes.example/east13/3.0.0/theme.json"
+}
+```
+
+oder mit `overlay_theme_package: {"version": "...", "manifest_url": "..."}`.
+Manifest und Assets werden per GET geladen; die Asset-URLs werden relativ zur
+Manifest-URL gebildet. Redirects werden abgelehnt. Der Host der Backend-URL ist
+automatisch erlaubt, zusätzliche CDN-Hosts müssen in `ALLOWED_THEME_HOSTS`
+stehen. Die Display-Authentifizierungsheader werden auch für diese GETs
+verwendet. Downloads nutzen keine ausführbaren Theme-Inhalte und keine Pfade
+außerhalb des Versionsordners.
+
+Weitere Laufzeitvariablen:
+
+- `THEME_CACHE_DIR` (default `./theme-cache`)
+- `ALLOWED_THEME_HOSTS` (kommagetrennte zusätzliche Hosts)
+- `RENDER_FPS` (default `50`)
+
+`scroll_speed_px` behält aus Kompatibilitätsgründen seine bisherige Bedeutung
+als Pixel pro Update bei 60 Hz. Der Renderer skaliert den Schritt auf die
+konfigurierte Bildrate, sodass 50 Hz die sichtbare Crawling-Geschwindigkeit
+nicht verändert. Der HDMI-Modus 1080p50 wird weiterhin außerhalb des Themes
+konfiguriert.
+
 Erlaubte Template-Felder sind `display_name`, `content`, `media` und
 `sticker_emoji`. Freies HTML oder Python-Ausdrücke werden nicht ausgeführt.
 `content` unterstützt `*bold*`, `_italic_`, `` `code` `` und `~~strike~~`.
@@ -138,4 +174,63 @@ Downloads werden lokal gecacht; Animationen sind auf 10 Sekunden, 150 Frames,
 poetry run ruff check .
 poetry run ruff format --check .
 poetry run pytest -q
+```
+
+## Raspberry-Pi-Releases und Installation
+
+Produktivgeräte werden nicht per `git pull` und nicht über Poetry gestartet.
+Ein Git-Tag wie `v2026.07.21-1` erzeugt über GitHub Actions ein versioniertes
+ARM64-Release mit Anwendung, lokalen Fallback-Themes und allen gesperrten
+Python-Wheels:
+
+```text
+paws-display-2026.07.21-1-linux-aarch64.tar.gz
+paws-display-2026.07.21-1-linux-aarch64.tar.gz.sha256
+install.sh
+```
+
+Installation aus einem öffentlichen GitHub-Release:
+
+```bash
+curl -LO https://github.com/paws-on-stream/display/releases/download/v2026.07.21-1/install.sh
+sudo bash install.sh install --version 2026.07.21-1
+```
+
+Alternativ können Archiv und Prüfsummendatei zuerst auf den Pi kopiert werden:
+
+```bash
+scp paws-display-2026.07.21-1-linux-aarch64.tar.gz* pi@DISPLAY-IP:/tmp/
+ssh pi@DISPLAY-IP sudo /usr/local/sbin/paws-display-install install \
+  --version 2026.07.21-1 \
+  --artifact /tmp/paws-display-2026.07.21-1-linux-aarch64.tar.gz
+```
+
+Der Installer prüft Architektur und SHA-256, installiert in ein neues
+Release-Verzeichnis, baut die virtuelle Umgebung ausschließlich aus dem
+mitgelieferten Wheelhouse und schaltet anschließend den `current`-Symlink
+atomar um. Schlägt der Readiness-Check fehl, wird das vorherige Release wieder
+aktiviert. Manuelles Rollback:
+
+```bash
+sudo /usr/local/sbin/paws-display-install rollback 2026.07.21-1
+```
+
+Persistente Daten werden nicht in Releases gespeichert:
+
+```text
+/opt/paws-on-stream/releases/       unveränderliche Releases
+/opt/paws-on-stream/current         aktives Release
+/etc/paws-on-stream/display.env     Gerätekonfiguration und Secrets
+/var/lib/paws-on-stream/            Datenbank, Medien- und Theme-Cache
+```
+
+Beim ersten Lauf übernimmt der Installer eine vorhandene `.env`, Datenbank und
+Medien aus `/opt/paws_on_stream/display`, ohne die alte Installation zu
+löschen. Ist noch keine Konfiguration vorhanden, wird eine Vorlage angelegt und
+der Dienst aus Sicherheitsgründen noch nicht gestartet.
+
+Lokaler Testbau ohne Wheels:
+
+```bash
+SKIP_WHEELS=true scripts/build_release.sh test-1
 ```

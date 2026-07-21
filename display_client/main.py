@@ -4,7 +4,9 @@ import logging
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import replace
 from datetime import datetime
+from urllib.parse import urlparse
 
 import httpx
 import uvicorn
@@ -17,10 +19,9 @@ from display_client.regie_api import create_regie_app
 from display_client.renderer import DisplayRenderer
 from display_client.sanitization import sanitize_messages
 from display_client.state import StateManager
-from display_client.theme import load_theme
+from display_client.theme_manager import ThemePackageManager
 
 LOGGER = logging.getLogger(__name__)
-RENDER_TICK_SEC = 1 / 60
 
 
 def parse_args() -> argparse.Namespace:
@@ -70,11 +71,13 @@ def main() -> int:
         allowed_media_hosts=cfg.allowed_media_hosts,
     )
     settings = _safe_fetch_settings(api, cache=cache)
-    theme = load_theme(
-        settings.overlay_theme,
-        cfg.theme_dir,
-        font_size_override=settings.overlay_font_size,
+    theme_manager = ThemePackageManager(
+        local_theme_dir=cfg.theme_dir,
+        cache_dir=cfg.theme_cache_dir,
+        allowed_hosts=_theme_hosts(cfg),
+        request_headers=api.authentication_headers,
     )
+    theme = _resolve_theme(theme_manager, settings)
     renderer = DisplayRenderer(
         theme=theme,
         dev_mode=args.dev_mode,
@@ -83,6 +86,7 @@ def main() -> int:
         luma_mode=cfg.luma_mode,
         media_cache_dir=cfg.media_cache_dir,
         allowed_media_hosts=cfg.allowed_media_hosts,
+        render_fps=cfg.render_fps,
     )
     renderer.start()
     if not renderer.has_text_backend():
@@ -91,6 +95,7 @@ def main() -> int:
             "Use Python 3.12/3.13 and recreate the Poetry environment."
         )
         renderer.stop()
+        theme_manager.close()
         api.close()
         return 1
 
@@ -115,6 +120,7 @@ def main() -> int:
             renderer=renderer,
             state_manager=state_manager,
             settings=settings,
+            theme_manager=theme_manager,
         )
     finally:
         if server:
@@ -122,6 +128,7 @@ def main() -> int:
         if server_thread:
             server_thread.join(timeout=3)
         renderer.stop()
+        theme_manager.close()
         api.close()
     return 0
 
@@ -134,6 +141,7 @@ def _run_loop(
     renderer: DisplayRenderer,
     state_manager: StateManager,
     settings: DisplaySettings,
+    theme_manager: ThemePackageManager,
 ) -> None:
     since_cursor = _parse_cached_datetime(cache.get_state("since_cursor"))
     now = time.time()
@@ -169,12 +177,7 @@ def _run_loop(
             last_mode = runtime.mode
 
             if settings_future is not None and settings_future.done():
-                settings = settings_future.result()
-                theme = load_theme(
-                    settings.overlay_theme,
-                    cfg.theme_dir,
-                    font_size_override=settings.overlay_font_size,
-                )
+                settings, theme = settings_future.result()
                 renderer.set_theme(theme)
                 settings_future = None
 
@@ -232,8 +235,9 @@ def _run_loop(
             else:
                 if now >= next_settings_refresh_at and settings_future is None:
                     settings_future = executor.submit(
-                        _safe_fetch_settings,
+                        _fetch_settings_and_theme,
                         api,
+                        theme_manager,
                         cache=cache,
                         fallback=settings,
                     )
@@ -250,7 +254,7 @@ def _run_loop(
 
             if feedback_future is None and now >= next_feedback_at:
                 feedback_future = executor.submit(_flush_network_feedback, api, cache)
-            time.sleep(RENDER_TICK_SEC)
+            time.sleep(1 / cfg.render_fps)
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
 
@@ -358,6 +362,10 @@ def _safe_fetch_settings(
                         "display_duration_sec": settings.display_duration_sec,
                         "display_mode": settings.display_mode,
                         "scroll_speed_px": settings.scroll_speed_px,
+                        "overlay_theme_version": settings.overlay_theme_version,
+                        "overlay_theme_manifest_url": (
+                            settings.overlay_theme_manifest_url
+                        ),
                     }
                 ),
             )
@@ -374,6 +382,33 @@ def _safe_fetch_settings(
                 except (TypeError, ValueError, json.JSONDecodeError):
                     LOGGER.warning("Ignoring invalid cached display settings")
         return DisplaySettings()
+
+
+def _resolve_theme(manager: ThemePackageManager, settings: DisplaySettings):
+    return manager.resolve(
+        theme_id=settings.overlay_theme,
+        version=settings.overlay_theme_version,
+        manifest_url=settings.overlay_theme_manifest_url,
+        font_size_override=settings.overlay_font_size,
+    )
+
+
+def _theme_hosts(cfg: AppConfig) -> tuple[str, ...]:
+    api_host = urlparse(cfg.api_base_url).hostname
+    return tuple(
+        dict.fromkeys((*cfg.allowed_theme_hosts, *((api_host,) if api_host else ())))
+    )
+
+
+def _fetch_settings_and_theme(
+    api: DisplayApiClient,
+    manager: ThemePackageManager,
+    *,
+    cache: MessageCache | None = None,
+    fallback: DisplaySettings | None = None,
+):
+    settings = _safe_fetch_settings(api, cache=cache, fallback=fallback)
+    return settings, _resolve_theme(manager, settings)
 
 
 def _load_cached_messages(
@@ -418,72 +453,15 @@ def _register_device(api: DisplayApiClient, cfg: AppConfig) -> None:
 
 
 def _with_poll_interval(cfg: AppConfig, poll_interval_sec: int) -> AppConfig:
-    return AppConfig(
-        api_base_url=cfg.api_base_url,
-        api_token=cfg.api_token,
-        device_id=cfg.device_id,
-        hostname=cfg.hostname,
-        location=cfg.location,
-        poll_interval_sec=max(1, poll_interval_sec),
-        settings_refresh_sec=cfg.settings_refresh_sec,
-        cache_db_path=cfg.cache_db_path,
-        media_cache_dir=cfg.media_cache_dir,
-        regie_enabled=cfg.regie_enabled,
-        regie_host=cfg.regie_host,
-        regie_port=cfg.regie_port,
-        killswitch_token=cfg.killswitch_token,
-        theme_dir=cfg.theme_dir,
-        allowed_media_hosts=cfg.allowed_media_hosts,
-        display_index=cfg.display_index,
-        luma_display_index=cfg.luma_display_index,
-        luma_mode=cfg.luma_mode,
-    )
+    return replace(cfg, poll_interval_sec=max(1, poll_interval_sec))
 
 
 def _with_regie_enabled(cfg: AppConfig, enabled: bool) -> AppConfig:
-    return AppConfig(
-        api_base_url=cfg.api_base_url,
-        api_token=cfg.api_token,
-        device_id=cfg.device_id,
-        hostname=cfg.hostname,
-        location=cfg.location,
-        poll_interval_sec=cfg.poll_interval_sec,
-        settings_refresh_sec=cfg.settings_refresh_sec,
-        cache_db_path=cfg.cache_db_path,
-        media_cache_dir=cfg.media_cache_dir,
-        regie_enabled=enabled,
-        regie_host=cfg.regie_host,
-        regie_port=cfg.regie_port,
-        killswitch_token=cfg.killswitch_token,
-        theme_dir=cfg.theme_dir,
-        allowed_media_hosts=cfg.allowed_media_hosts,
-        display_index=cfg.display_index,
-        luma_display_index=cfg.luma_display_index,
-        luma_mode=cfg.luma_mode,
-    )
+    return replace(cfg, regie_enabled=enabled)
 
 
 def _with_luma_mode(cfg: AppConfig, enabled: bool) -> AppConfig:
-    return AppConfig(
-        api_base_url=cfg.api_base_url,
-        api_token=cfg.api_token,
-        device_id=cfg.device_id,
-        hostname=cfg.hostname,
-        location=cfg.location,
-        poll_interval_sec=cfg.poll_interval_sec,
-        settings_refresh_sec=cfg.settings_refresh_sec,
-        cache_db_path=cfg.cache_db_path,
-        media_cache_dir=cfg.media_cache_dir,
-        regie_enabled=cfg.regie_enabled,
-        regie_host=cfg.regie_host,
-        regie_port=cfg.regie_port,
-        killswitch_token=cfg.killswitch_token,
-        theme_dir=cfg.theme_dir,
-        allowed_media_hosts=cfg.allowed_media_hosts,
-        display_index=cfg.display_index,
-        luma_display_index=cfg.luma_display_index,
-        luma_mode=enabled,
-    )
+    return replace(cfg, luma_mode=enabled)
 
 
 if __name__ == "__main__":

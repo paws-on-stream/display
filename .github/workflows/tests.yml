@@ -16,5 +16,6 @@ jobs:
       - name: Install dependencies
         run: poetry install --with dev
       - name: Run tests
-        run: poetry run pytest -q
-
+        run: |
+          shellcheck install/install.sh scripts/build_release.sh
+          poetry run pytest -q

@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import httpx
@@ -58,3 +59,55 @@ def test_fetch_settings_defaults_missing_fields():
     assert settings.overlay_theme == "east-default"
     assert settings.display_duration_sec == 8
     client.close()
+
+
+def test_fetch_settings_accepts_nested_theme_package():
+    def handler(request: httpx.Request):
+        return httpx.Response(
+            200,
+            json={
+                "overlay_theme": "east13",
+                "overlay_theme_package": {
+                    "version": "3.0.0",
+                    "manifest_url": "https://themes.example/theme.json",
+                },
+            },
+        )
+
+    client = DisplayApiClient(
+        base_url="http://api",
+        api_token="token",
+        device_id="pi-01",
+        client=httpx.Client(transport=_transport(handler)),
+    )
+    settings = client.fetch_settings()
+    assert settings.overlay_theme_version == "3.0.0"
+    assert settings.overlay_theme_manifest_url.endswith("theme.json")
+    client.close()
+
+
+def test_mark_displayed_identifies_each_display_in_header_and_payload():
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request):
+        requests.append(request)
+        return httpx.Response(200, json={})
+
+    for device_id in ("pi-01", "pi-02"):
+        client = DisplayApiClient(
+            base_url="http://api",
+            api_token="token",
+            device_id=device_id,
+            client=httpx.Client(transport=_transport(handler)),
+        )
+        client.mark_displayed("42", display_duration_actual=8)
+        client.close()
+
+    assert [request.headers["X-Device-ID"] for request in requests] == [
+        "pi-01",
+        "pi-02",
+    ]
+    assert [json.loads(request.content)["device_id"] for request in requests] == [
+        "pi-01",
+        "pi-02",
+    ]

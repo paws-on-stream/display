@@ -6,3 +6,5 @@ __pycache__/
 .env
 messages_cache.db
 media-cache/
+theme-cache/
+dist/

@@ -1,0 +1,59 @@
+name: Release Raspberry Pi artifact
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version without v prefix
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-arm64:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: abatilo/actions-poetry@v3
+      - name: Install Poetry export plugin
+        run: poetry self add poetry-plugin-export
+      - name: Determine version
+        id: version
+        env:
+          EVENT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version="${EVENT_VERSION:-${REF_NAME#v}}"
+          [[ "$version" =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ ]]
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+      - name: Test source
+        run: |
+          poetry install --with dev
+          poetry run ruff check .
+          poetry run ruff format --check .
+          poetry run pytest -q
+      - name: Build reproducible ARM64 bundle
+        run: |
+          export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          scripts/build_release.sh "${{ steps.version.outputs.value }}"
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          tag="v${VERSION}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --title "Display $VERSION" --generate-notes
+          fi
+          gh release upload "$tag" \
+            "dist/paws-display-${VERSION}-linux-aarch64.tar.gz" \
+            "dist/paws-display-${VERSION}-linux-aarch64.tar.gz.sha256" \
+            "install/install.sh" \
+            --clobber

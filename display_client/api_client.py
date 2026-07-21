@@ -33,6 +33,10 @@ class DisplayApiClient:
             "X-Device-ID": self.device_id,
         }
 
+    @property
+    def authentication_headers(self) -> dict[str, str]:
+        return self._headers.copy()
+
     def register_device(
         self,
         *,
@@ -61,12 +65,21 @@ class DisplayApiClient:
         )
         resp.raise_for_status()
         data = resp.json()
+        package = data.get("overlay_theme_package", {})
+        if not isinstance(package, dict):
+            package = {}
         return DisplaySettings(
             overlay_theme=str(data.get("overlay_theme", "east-default")),
             overlay_font_size=int(data.get("overlay_font_size", 24)),
             display_duration_sec=int(data.get("display_duration_sec", 8)),
             display_mode=str(data.get("display_mode", "chat")),
             scroll_speed_px=int(data.get("scroll_speed_px", 3)),
+            overlay_theme_version=str(
+                package.get("version", data.get("overlay_theme_version", ""))
+            ),
+            overlay_theme_manifest_url=str(
+                package.get("manifest_url", data.get("overlay_theme_manifest_url", ""))
+            ),
         )
 
     def poll_messages(

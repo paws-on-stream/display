@@ -21,6 +21,9 @@ class AppConfig:
     regie_port: int
     killswitch_token: str
     theme_dir: Path
+    theme_cache_dir: Path
+    allowed_theme_hosts: tuple[str, ...]
+    render_fps: int
     allowed_media_hosts: tuple[str, ...]
     display_index: int
     luma_display_index: int
@@ -44,6 +47,9 @@ def load_config() -> AppConfig:
         regie_port=config("REGIE_API_PORT", cast=int, default=8765),
         killswitch_token=config("KILLSWITCH_TOKEN", default="change-me"),
         theme_dir=Path(config("THEME_DIR", default="./display_client/assets/themes")),
+        theme_cache_dir=Path(config("THEME_CACHE_DIR", default="./theme-cache")),
+        allowed_theme_hosts=_parse_hosts(config("ALLOWED_THEME_HOSTS", default="")),
+        render_fps=max(1, min(240, config("RENDER_FPS", cast=int, default=50))),
         allowed_media_hosts=_parse_hosts(config("ALLOWED_MEDIA_HOSTS", default="")),
         display_index=config("DISPLAY_INDEX", cast=int, default=0),
         luma_display_index=config("LUMA_DISPLAY_INDEX", cast=int, default=1),

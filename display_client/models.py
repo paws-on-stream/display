@@ -20,3 +20,5 @@ class DisplaySettings:
     display_duration_sec: int = 8
     display_mode: str = "chat"
     scroll_speed_px: int = 3
+    overlay_theme_version: str = ""
+    overlay_theme_manifest_url: str = ""

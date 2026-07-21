@@ -37,7 +37,7 @@ class _RenderEntry:
 class _TickerEntry:
     message: DisplayMessage
     visible_since: datetime
-    offset_x: int
+    offset_x: float
     width: int
     text_surface: object | None = None
 
@@ -117,6 +117,7 @@ class DisplayRenderer:
         luma_mode: bool = False,
         media_cache_dir: Path | None = None,
         allowed_media_hosts: tuple[str, ...] = (),
+        render_fps: int = 50,
     ):
         self.theme = theme
         self.dev_mode = dev_mode
@@ -126,6 +127,7 @@ class DisplayRenderer:
         self.media_cache_dir = media_cache_dir or Path("./media-cache")
         self.media_cache_dir.mkdir(parents=True, exist_ok=True)
         self.allowed_media_hosts = frozenset(allowed_media_hosts)
+        self.render_fps = max(1, int(render_fps))
         self._queue: deque[_RenderEntry] = deque()
         self._queued_ids: set[str] = set()
         self._screen = None
@@ -292,7 +294,7 @@ class DisplayRenderer:
 
         frame_surface = None
         if mode == "crawling":
-            self._activate_ticker_entries()
+            displayed.extend(self._activate_ticker_entries())
 
         if self._targets and (self._queue or self._ticker_active_entries):
             self._screen = self._targets[0]
@@ -453,7 +455,7 @@ class DisplayRenderer:
         return surface
 
     def _compose_template_content_surface(self, message: DisplayMessage):
-        blocks: list[tuple[object, str, int]] = []
+        blocks: list[tuple[object, object]] = []
         max_width = max(120, self.theme.chat_max_width)
         for element in self.theme.chat_elements:
             block = None
@@ -471,25 +473,40 @@ class DisplayRenderer:
                         element=element,
                         max_width=min(max_width, element.max_width or max_width),
                     )
+                    if element.max_height and block.get_height() > element.max_height:
+                        block = block.subsurface(
+                            (0, 0, block.get_width(), element.max_height)
+                        ).copy()
             if block is not None and block.get_width() > 0 and block.get_height() > 0:
-                blocks.append((block, element.alignment, element.margin_bottom))
+                blocks.append((block, element))
 
         if not blocks:
             return None
-        content_w = min(max_width, max(block.get_width() for block, _, _ in blocks))
-        content_h = sum(block.get_height() + margin for block, _, margin in blocks)
+        content_w = min(
+            max_width,
+            max(
+                block.get_width() + element.margin_left + element.margin_right
+                for block, element in blocks
+            ),
+        )
+        content_h = sum(
+            block.get_height() + element.margin_top + element.margin_bottom
+            for block, element in blocks
+        )
         content_h += self._content_bottom_spacer()
         surface = pygame.Surface((content_w, max(1, content_h)), flags=pygame.SRCALPHA)
         y = 0
-        for block, alignment, margin in blocks:
-            if alignment == "center":
-                x = (content_w - block.get_width()) // 2
-            elif alignment == "right":
-                x = content_w - block.get_width()
+        for block, element in blocks:
+            y += element.margin_top
+            available_w = content_w - element.margin_left - element.margin_right
+            if element.alignment == "center":
+                x = element.margin_left + (available_w - block.get_width()) // 2
+            elif element.alignment == "right":
+                x = content_w - element.margin_right - block.get_width()
             else:
-                x = 0
+                x = element.margin_left
             surface.blit(block, (max(0, x), y))
-            y += block.get_height() + margin
+            y += block.get_height() + element.margin_bottom
         return surface
 
     def _render_markup_surface(self, text: str, *, element, max_width: int):
@@ -678,8 +695,13 @@ class DisplayRenderer:
                 response.raise_for_status()
                 if len(response.content) > 10 * 1024 * 1024:
                     raise ValueError("media exceeds 10 MB")
-                content_type = response.headers.get("content-type", "").split(";", 1)[0]
-                if content_type and content_type != "image/webp":
+                content_type = (
+                    response.headers.get("content-type", "")
+                    .split(";", 1)[0]
+                    .strip()
+                    .lower()
+                )
+                if content_type != "image/webp":
                     raise ValueError(f"unexpected media content type {content_type}")
                 temporary = cache_path.with_suffix(".tmp")
                 temporary.write_bytes(response.content)
@@ -690,6 +712,9 @@ class DisplayRenderer:
             source = Path(url)
             if not source.is_file():
                 raise ValueError("media path does not exist")
+
+        if source.stat().st_size > 10 * 1024 * 1024:
+            raise ValueError("media exceeds 10 MB")
 
         frames: list[tuple[bytes, tuple[int, int], int]] = []
         try:
@@ -787,7 +812,8 @@ class DisplayRenderer:
             scroll_speed_px=scroll_speed_px,
         )
 
-    def _activate_ticker_entries(self) -> None:
+    def _activate_ticker_entries(self) -> list[tuple[str, int]]:
+        skipped: list[tuple[str, int]] = []
         panel_w = self._resolve_panel_width(self.theme.ticker_width)
         next_offset_x = panel_w
         if self._ticker_active_entries:
@@ -800,6 +826,15 @@ class DisplayRenderer:
             )
         while self._queue:
             queued = self._queue.popleft()
+            if queued.message.media_type != "text":
+                self._queued_ids.discard(queued.message.message_id)
+                skipped.append((queued.message.message_id, 0))
+                LOGGER.info(
+                    "Skipping non-text message in crawling mode id=%s type=%s",
+                    queued.message.message_id,
+                    queued.message.media_type,
+                )
+                continue
             text_surface = self._render_text_surface(
                 f"{queued.message.display_name}: {queued.message.content}",
                 color=self.theme.ticker_text_color,
@@ -818,6 +853,7 @@ class DisplayRenderer:
             )
             next_offset_x += text_width + self.theme.ticker_padding_x
         self._ticker_panel_width = panel_w
+        return skipped
 
     def _drop_finished_ticker_entries(self) -> list[tuple[str, int]]:
         completed: list[tuple[str, int]] = []
@@ -1032,13 +1068,15 @@ class DisplayRenderer:
             panel = pygame.Surface((panel_w, panel_h), flags=pygame.SRCALPHA)
             panel.fill(self.theme.ticker_color)
 
-        speed = max(0, int(scroll_speed_px))
+        # The backend value historically meant pixels per 60 Hz update. Scaling
+        # preserves the visible crawling speed when production runs at 50 Hz.
+        speed = max(0.0, float(scroll_speed_px)) * 60.0 / self.render_fps
         y_cursor = self.theme.ticker_padding_y
         for entry in entries:
             text_surface = entry.text_surface
             if text_surface is None:
                 continue
-            panel.blit(text_surface, (entry.offset_x, y_cursor))
+            panel.blit(text_surface, (round(entry.offset_x), y_cursor))
             entry.offset_x -= speed
         return panel
 

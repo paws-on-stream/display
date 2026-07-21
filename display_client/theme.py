@@ -1,9 +1,32 @@
 import json
 import logging
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 LOGGER = logging.getLogger(__name__)
+THEME_V3_FIELDS = {
+    "schema_version",
+    "theme",
+    "compatibility",
+    "display_profile",
+    "assets",
+    "canvas",
+    "fonts",
+    "chat",
+    "ticker",
+    "media",
+    "luma",
+    "rendering",
+    "preview",
+}
+SUPPORTED_REQUIRED_FEATURES = {"segmented_vertical", "declarative_template"}
+TEMPLATE_FIELDS = {"display_name", "content", "media", "sticker_emoji"}
+MAX_TEMPLATE_ELEMENTS = 16
+
+
+class ThemeValidationError(ValueError):
+    pass
 
 
 @dataclass(slots=True)
@@ -16,7 +39,10 @@ class ChatElement:
     alignment: str = "left"
     wrap: bool = False
     line_spacing: int = 4
+    margin_top: int = 0
+    margin_right: int = 0
     margin_bottom: int = 0
+    margin_left: int = 0
     max_width: int = 0
     max_height: int = 0
 
@@ -64,12 +90,21 @@ def load_theme(theme_name: str, theme_dir: Path, *, font_size_override: int) -> 
     default_data = _read_theme(default_path)
     requested_path = _theme_path(theme_dir, theme_name)
     requested = _read_theme(requested_path) if requested_path.exists() else {}
-    if int(requested.get("schema_version", 1)) >= 2:
+    schema_version = _schema_major(requested.get("schema_version", 1))
+    if schema_version == 3:
+        return _load_v3_theme(
+            requested,
+            theme_path=requested_path,
+            font_size_override=font_size_override,
+        )
+    if schema_version == 2:
         return _load_v2_theme(
             requested,
             theme_path=requested_path,
             font_size_override=font_size_override,
         )
+    if requested and schema_version != 1:
+        raise ThemeValidationError(f"Unsupported theme schema: {schema_version}")
     if not requested and int(default_data.get("schema_version", 1)) >= 2:
         return _load_v2_theme(
             default_data,
@@ -107,8 +142,7 @@ def load_theme(theme_name: str, theme_dir: Path, *, font_size_override: int) -> 
         frame_padding_y=_safe_padding(merged_frame.get("padding_y", 10), fallback=10),
         message_x=_safe_coordinate(merged_message_position.get("x", 20), fallback=20),
         message_y=_safe_coordinate(
-            merged_message_position.get("y", -160),
-            fallback=-160,
+            merged_message_position.get("y", -160), fallback=-160
         ),
         bubble_scale=_safe_scale(merged.get("bubble_scale", 1.0), fallback=1.0),
         ticker_x=_safe_coordinate(merged_ticker_position.get("x", 20), fallback=20),
@@ -123,6 +157,116 @@ def load_theme(theme_name: str, theme_dir: Path, *, font_size_override: int) -> 
             merged_ticker_frame.get("middle_tile_image", "")
         ),
         ticker_frame_bottom_image=str(merged_ticker_frame.get("bottom_image", "")),
+    )
+
+
+def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dict:
+    if not isinstance(data, dict):
+        raise ThemeValidationError("Theme manifest must be a JSON object")
+    if _json_depth(data) > 16:
+        raise ThemeValidationError("Theme manifest exceeds maximum JSON depth")
+    if _schema_major(data.get("schema_version")) != 3:
+        raise ThemeValidationError("Unsupported theme schema major version")
+    missing = THEME_V3_FIELDS - data.keys()
+    if missing:
+        raise ThemeValidationError(
+            f"Missing required theme sections: {sorted(missing)}"
+        )
+    theme_meta = _require_mapping(data, "theme")
+    compatibility = _require_mapping(data, "compatibility")
+    required_features = compatibility.get("required_features", [])
+    if not isinstance(required_features, list) or not set(required_features) <= (
+        SUPPORTED_REQUIRED_FEATURES
+    ):
+        raise ThemeValidationError("Theme requires unsupported features")
+    display_profile = _require_mapping(data, "display_profile")
+    if (
+        int(display_profile.get("width", 0)),
+        int(display_profile.get("height", 0)),
+    ) != (
+        1920,
+        1080,
+    ):
+        raise ThemeValidationError("Theme display profile must be 1920x1080")
+    if str(_require_mapping(data, "rendering").get("renderer", "")) != "pygame":
+        raise ThemeValidationError("Theme requires an unsupported renderer")
+    theme_id = str(theme_meta.get("id", ""))
+    version = str(theme_meta.get("version", ""))
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", theme_id):
+        raise ThemeValidationError("Invalid theme id")
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.-]+)?", version):
+        raise ThemeValidationError("Invalid theme version")
+    assets = _require_mapping(data, "assets")
+    filenames: set[str] = set()
+    for asset_id, raw_asset in assets.items():
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", str(asset_id)):
+            raise ThemeValidationError(f"Invalid asset id: {asset_id}")
+        asset = raw_asset if isinstance(raw_asset, dict) else {}
+        required = {"file", "format", "width", "height", "alpha", "sha256"}
+        if required - asset.keys():
+            raise ThemeValidationError(f"Incomplete asset declaration: {asset_id}")
+        filename = str(asset["file"])
+        _safe_relative_path(filename)
+        if filename in filenames:
+            raise ThemeValidationError("Asset filenames must be unique")
+        filenames.add(filename)
+        if str(asset["format"]).lower() not in {"png", "webp"}:
+            raise ThemeValidationError(f"Unsupported asset format: {asset_id}")
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", str(asset["sha256"])):
+            raise ThemeValidationError(f"Invalid asset checksum: {asset_id}")
+        if not (1 <= int(asset["width"]) <= 4096 and 1 <= int(asset["height"]) <= 4096):
+            raise ThemeValidationError(f"Invalid asset dimensions: {asset_id}")
+    chat = _require_mapping(data, "chat")
+    frame = _mapping(_mapping(chat.get("background")).get("frame"))
+    if frame.get("type") != "segmented_vertical":
+        raise ThemeValidationError(
+            "chat.background.frame.type must be segmented_vertical"
+        )
+    for part in ("top", "middle", "bottom"):
+        asset_id = str(frame.get(part, ""))
+        if asset_id not in assets or not bool(
+            _mapping(assets[asset_id]).get("required", True)
+        ):
+            raise ThemeValidationError(f"Missing required frame asset: {part}")
+    elements = _mapping(chat.get("template")).get("elements")
+    if not isinstance(elements, list) or len(elements) > MAX_TEMPLATE_ELEMENTS:
+        raise ThemeValidationError("Invalid number of template elements")
+    for element in elements:
+        if not isinstance(element, dict) or element.get("field") not in TEMPLATE_FIELDS:
+            raise ThemeValidationError("Unsupported template field")
+    if theme_path is not None:
+        for asset in assets.values():
+            candidate = (theme_path.parent / str(asset["file"])).resolve()
+            if not candidate.is_relative_to(theme_path.parent.resolve()):
+                raise ThemeValidationError("Asset path escapes theme directory")
+    return data
+
+
+def _load_v3_theme(data: dict, *, theme_path: Path, font_size_override: int) -> Theme:
+    validate_v3_manifest(data, theme_path=theme_path)
+    assets = _mapping(data["assets"])
+    normalized = dict(data)
+    normalized["name"] = str(_mapping(data["theme"])["id"])
+    normalized["chat"] = dict(_mapping(data["chat"]))
+    background = dict(_mapping(normalized["chat"].get("background")))
+    frame = dict(_mapping(background.get("frame")))
+    for part in ("top", "middle", "bottom"):
+        frame[part] = _mapping(assets[frame[part]])["file"]
+    background["frame"] = frame
+    normalized["chat"]["background"] = background
+    fonts = dict(_mapping(data["fonts"]))
+    default_font = dict(_mapping(fonts.get("default")))
+    font_ref = str(
+        default_font.get("asset", default_font.get("file", "freesansbold.ttf"))
+    )
+    if font_ref in assets:
+        default_font["file"] = _mapping(assets[font_ref])["file"]
+    elif font_ref != "freesansbold.ttf":
+        raise ThemeValidationError("Font must reference a declared asset")
+    fonts["default"] = default_font
+    normalized["fonts"] = fonts
+    return _load_v2_theme(
+        normalized, theme_path=theme_path, font_size_override=font_size_override
     )
 
 
@@ -169,6 +313,7 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
                 LOGGER.warning("Ignoring unsupported chat template field %s", field)
                 continue
             style = _mapping(styles.get(str(raw.get("style", ""))))
+            margins = _mapping(raw.get("margin"))
             elements.append(
                 ChatElement(
                     field=field,
@@ -184,9 +329,12 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
                         style.get("line_spacing", 4),
                         fallback=4,
                     ),
+                    margin_top=_safe_padding(margins.get("top", 0), fallback=0),
+                    margin_right=_safe_padding(margins.get("right", 0), fallback=0),
                     margin_bottom=_safe_padding(
-                        raw.get("margin_bottom", 0), fallback=0
+                        margins.get("bottom", raw.get("margin_bottom", 0)), fallback=0
                     ),
+                    margin_left=_safe_padding(margins.get("left", 0), fallback=0),
                     max_width=_safe_padding(style.get("max_width", 0), fallback=0),
                     max_height=_safe_padding(style.get("max_height", 0), fallback=0),
                 )
@@ -244,6 +392,45 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
 
 def _mapping(value: object) -> dict:
     return value if isinstance(value, dict) else {}
+
+
+def _require_mapping(data: dict, key: str) -> dict:
+    value = data.get(key)
+    if not isinstance(value, dict):
+        raise ThemeValidationError(f"Theme section {key} must be an object")
+    return value
+
+
+def _schema_major(value: object) -> int:
+    try:
+        return int(str(value).split(".", 1)[0])
+    except (TypeError, ValueError):
+        return -1
+
+
+def _json_depth(value: object, depth: int = 0) -> int:
+    if isinstance(value, dict):
+        return max(
+            (_json_depth(item, depth + 1) for item in value.values()), default=depth
+        )
+    if isinstance(value, list):
+        return max((_json_depth(item, depth + 1) for item in value), default=depth)
+    return depth
+
+
+def _safe_relative_path(raw: str) -> Path:
+    path = Path(raw)
+    if (
+        not raw
+        or path.is_absolute()
+        or ".." in path.parts
+        or "." in path.parts
+        or any(
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", part) for part in path.parts
+        )
+    ):
+        raise ThemeValidationError(f"Unsafe asset path: {raw}")
+    return path
 
 
 def _asset_path(base_dir: Path, value: object) -> str:

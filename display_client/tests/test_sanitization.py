@@ -1,3 +1,5 @@
+import pytest
+
 from display_client.sanitization import (
     sanitize_media_url,
     sanitize_message_payload,
@@ -50,3 +52,45 @@ def test_sanitize_message_payload_uses_nested_participant_display_name():
     msg = sanitize_message_payload(payload)
     assert msg is not None
     assert msg.display_name == "NestedFox"
+
+
+@pytest.mark.parametrize("media_type", ["photo", "gif"])
+def test_sanitize_rejects_media_without_allowed_webp_url(media_type):
+    payload = {
+        "id": "media-1",
+        "display_name": "Fox",
+        "content": "",
+        "media_type": media_type,
+        "media_url": "https://blocked.example/media.webp",
+        "created_at": "2026-07-15T12:00:00Z",
+    }
+
+    assert sanitize_message_payload(payload, allowed_media_hosts=()) is None
+
+
+def test_sanitize_rejects_sticker_without_media_or_emoji():
+    payload = {
+        "id": "sticker-1",
+        "display_name": "Fox",
+        "content": "",
+        "media_type": "sticker",
+        "created_at": "2026-07-15T12:00:00Z",
+    }
+
+    assert sanitize_message_payload(payload) is None
+
+
+def test_sanitize_allows_sticker_emoji_fallback():
+    payload = {
+        "id": "sticker-2",
+        "display_name": "Fox",
+        "content": "",
+        "media_type": "sticker",
+        "sticker_emoji": "🐾",
+        "created_at": "2026-07-15T12:00:00Z",
+    }
+
+    message = sanitize_message_payload(payload)
+
+    assert message is not None
+    assert message.sticker_emoji == "🐾"

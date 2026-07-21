@@ -1,0 +1,19 @@
+[Unit]
+Description=Local Xorg server for Paws on Stream displays
+After=systemd-user-sessions.service
+Before=east-display.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/xorg/Xorg :0 -ac -nolisten tcp -noreset -keeptty vt7
+ExecStartPost=/usr/bin/timeout 20 /bin/sh -c 'until /usr/bin/xrandr --display :0 --output HDMI-1 --mode 1920x1080 --rate 50 --primary --pos 0x0 --output HDMI-2 --mode 1920x1080 --rate 50 --pos 1920x0; do sleep 1; done'
+Restart=always
+RestartSec=2
+StandardInput=tty
+TTYPath=/dev/tty7
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+
+[Install]
+WantedBy=multi-user.target

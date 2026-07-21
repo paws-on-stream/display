@@ -2,15 +2,22 @@
 Description=Paws on Stream Display Client
 After=network-online.target
 Wants=network-online.target
+After=east-display-x.service
+Requires=east-display-x.service
 
 [Service]
 Type=simple
 User=pi
 Group=pi
-WorkingDirectory=/opt/paws-on-stream/display
-EnvironmentFile=-/opt/paws-on-stream/display/.env
-Environment=LUMA_MODE=true
-ExecStart=poetry run python -m display_client.main
+WorkingDirectory=/opt/paws-on-stream/current
+EnvironmentFile=/etc/paws-on-stream/display.env
+RuntimeDirectory=paws-display
+RuntimeDirectoryMode=0700
+Environment=XDG_RUNTIME_DIR=/run/paws-display
+Environment=DISPLAY=:0
+Environment=SDL_VIDEODRIVER=x11
+Environment=SDL_AUDIODRIVER=dummy
+ExecStart=/opt/paws-on-stream/current/.venv/bin/python -m display_client.main
 Restart=always
 RestartSec=3
 TimeoutStopSec=10
