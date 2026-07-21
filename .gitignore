@@ -4,6 +4,7 @@ __pycache__/
 *.pyc
 .venv/
 .env
+.idea/
 messages_cache.db
 media-cache/
 theme-cache/
