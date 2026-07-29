@@ -22,3 +22,4 @@ class DisplaySettings:
     scroll_speed_px: int = 3
     overlay_theme_version: str = ""
     overlay_theme_manifest_url: str = ""
+    theme_reload_generation: int = 0

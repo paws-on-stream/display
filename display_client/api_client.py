@@ -43,12 +43,18 @@ class DisplayApiClient:
         hostname: str,
         location: str = "",
         is_active: bool = True,
+        theme_cache_theme: str = "",
+        theme_cache_version: str = "",
+        theme_reload_generation: int = 0,
     ) -> dict:
         payload = {
             "device_id": self.device_id,
             "hostname": hostname,
             "location": location,
             "is_active": is_active,
+            "theme_cache_theme": theme_cache_theme,
+            "theme_cache_version": theme_cache_version,
+            "theme_reload_generation": max(0, int(theme_reload_generation)),
         }
         resp = self.client.post(
             f"{self.base_url}/api/v1/devices/register/",
@@ -80,6 +86,7 @@ class DisplayApiClient:
             overlay_theme_manifest_url=str(
                 package.get("manifest_url", data.get("overlay_theme_manifest_url", ""))
             ),
+            theme_reload_generation=max(0, int(data.get("theme_reload_generation", 0))),
         )
 
     def poll_messages(

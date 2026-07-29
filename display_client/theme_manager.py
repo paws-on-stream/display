@@ -45,6 +45,14 @@ class ThemePackageManager:
         if self._owns_client:
             self.client.close()
 
+    def invalidate(self, theme_id: str, version: str = "") -> None:
+        """Discard a cached package so an operator-initiated push is fetched."""
+        theme_root = self.cache_dir / theme_id
+        target = theme_root / version if version else theme_root
+        shutil.rmtree(target, ignore_errors=True)
+        if version and (theme_root / "current.json").exists():
+            (theme_root / "current.json").unlink(missing_ok=True)
+
     def resolve(
         self,
         *,

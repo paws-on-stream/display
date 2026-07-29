@@ -155,7 +155,7 @@ def _run_loop(
     settings_future: Future | None = None
     feedback_future: Future | None = None
     next_feedback_at = now
-    executor.submit(_register_device, api, cfg)
+    executor.submit(_register_device, api, cfg, settings)
 
     try:
         while True:
@@ -179,7 +179,14 @@ def _run_loop(
             last_mode = runtime.mode
 
             if settings_future is not None and settings_future.done():
+                previous_generation = settings.theme_reload_generation
                 settings, theme = settings_future.result()
+                if settings.theme_reload_generation != previous_generation:
+                    theme_manager.invalidate(
+                        settings.overlay_theme, settings.overlay_theme_version
+                    )
+                    theme = _resolve_theme(theme_manager, settings)
+                executor.submit(_register_device, api, cfg, settings)
                 renderer.set_theme(theme)
                 settings_future = None
 
@@ -371,6 +378,7 @@ def _safe_fetch_settings(
                         "overlay_theme_manifest_url": (
                             settings.overlay_theme_manifest_url
                         ),
+                        "theme_reload_generation": settings.theme_reload_generation,
                     }
                 ),
             )
@@ -480,12 +488,17 @@ def _save_poll_cursor(
     )
 
 
-def _register_device(api: DisplayApiClient, cfg: AppConfig) -> None:
+def _register_device(
+    api: DisplayApiClient, cfg: AppConfig, settings: DisplaySettings
+) -> None:
     try:
         api.register_device(
             hostname=cfg.hostname,
             location=cfg.location,
             is_active=True,
+            theme_cache_theme=settings.overlay_theme,
+            theme_cache_version=settings.overlay_theme_version,
+            theme_reload_generation=settings.theme_reload_generation,
         )
     except (httpx.RequestError, httpx.HTTPStatusError) as exc:
         LOGGER.warning("Unable to register device: %s", exc)
