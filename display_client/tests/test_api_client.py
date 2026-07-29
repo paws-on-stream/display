@@ -45,6 +45,27 @@ def test_poll_messages_uses_results_shape():
     client.close()
 
 
+def test_poll_messages_sends_composite_cursor():
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request):
+        requests.append(request)
+        return httpx.Response(200, json={"results": []})
+
+    client = DisplayApiClient(
+        base_url="http://api",
+        api_token="token",
+        device_id="pi-01",
+        client=httpx.Client(transport=_transport(handler)),
+    )
+    client.poll_messages(
+        since=datetime(2026, 7, 15, tzinfo=UTC),
+        after_id="e954172f-5dfe-4c71-9a11-4c0d0de6eb32",
+    )
+    assert requests[0].url.params["after_id"] == "e954172f-5dfe-4c71-9a11-4c0d0de6eb32"
+    client.close()
+
+
 def test_fetch_settings_defaults_missing_fields():
     def handler(request: httpx.Request):
         return httpx.Response(200, json={"overlay_theme": "east-default"})

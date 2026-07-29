@@ -143,7 +143,7 @@ def _run_loop(
     settings: DisplaySettings,
     theme_manager: ThemePackageManager,
 ) -> None:
-    since_cursor = _parse_cached_datetime(cache.get_state("since_cursor"))
+    since_cursor, after_id = _load_poll_cursor(cache)
     now = time.time()
     next_settings_refresh_at = now + cfg.settings_refresh_sec
     next_poll_at = now
@@ -173,6 +173,8 @@ def _run_loop(
                 cutoff = runtime.pause_timestamp or runtime.killswitch_timestamp
                 if cutoff:
                     since_cursor = cutoff
+                    after_id = None
+                    _save_poll_cursor(cache, since_cursor, after_id)
                 next_poll_at = now
             last_mode = runtime.mode
 
@@ -200,16 +202,18 @@ def _run_loop(
                     )
                     next_poll_at = now + delay
                 else:
+                    fetched_messages = messages
                     messages = [
                         message
-                        for message in messages
+                        for message in fetched_messages
                         if message.message_id not in locally_displayed_ids
                     ]
                     cache.upsert_messages(messages)
                     renderer.enqueue_messages(messages)
-                    if messages:
-                        since_cursor = max(m.created_at for m in messages)
-                        cache.set_state("since_cursor", since_cursor.isoformat())
+                    if fetched_messages:
+                        since_cursor = fetched_messages[-1].created_at
+                        after_id = fetched_messages[-1].message_id
+                        _save_poll_cursor(cache, since_cursor, after_id)
                     network_failures = 0
                     next_poll_at = now + max(1, poll_after)
                 poll_future = None
@@ -250,6 +254,7 @@ def _run_loop(
                     poll_future = executor.submit(
                         api.poll_messages,
                         since=since_cursor,
+                        after_id=after_id,
                     )
 
             if feedback_future is None and now >= next_feedback_at:
@@ -439,6 +444,40 @@ def _parse_cached_datetime(value: str | None) -> datetime | None:
     except ValueError:
         return None
     return parsed
+
+
+def _load_poll_cursor(cache: MessageCache) -> tuple[datetime | None, str | None]:
+    raw = cache.get_state("poll_cursor")
+    if raw:
+        try:
+            cursor = json.loads(raw)
+        except json.JSONDecodeError:
+            LOGGER.warning("Ignoring invalid persisted poll cursor")
+        else:
+            if isinstance(cursor, dict):
+                created_at = _parse_cached_datetime(cursor.get("created_at"))
+                message_id = str(cursor.get("message_id") or "").strip() or None
+                if created_at and message_id:
+                    return created_at, message_id
+            LOGGER.warning("Ignoring incomplete persisted poll cursor")
+
+    # Migration from the timestamp-only cursor used by older releases.
+    return _parse_cached_datetime(cache.get_state("since_cursor")), None
+
+
+def _save_poll_cursor(
+    cache: MessageCache,
+    created_at: datetime | None,
+    message_id: str | None,
+) -> None:
+    if created_at is None:
+        return
+    cache.set_state(
+        "poll_cursor",
+        json.dumps(
+            {"created_at": created_at.isoformat(), "message_id": message_id or ""}
+        ),
+    )
 
 
 def _register_device(api: DisplayApiClient, cfg: AppConfig) -> None:

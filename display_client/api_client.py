@@ -86,11 +86,14 @@ class DisplayApiClient:
         self,
         *,
         since: datetime | None,
+        after_id: str | None = None,
         limit: int = 20,
     ) -> tuple[list[DisplayMessage], int]:
         params: dict[str, str | int] = {"limit": limit}
         if since:
             params["since"] = since.isoformat()
+        if after_id:
+            params["after_id"] = after_id
         resp = self.client.get(
             f"{self.base_url}/api/v1/messages/display/",
             headers=self._headers,
