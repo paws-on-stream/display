@@ -29,6 +29,7 @@ def test_release_builder_contains_runtime_and_fallback_theme(tmp_path):
         names = set(package.getnames())
         assert "paws-display-test-1.0.0/display_client/main.py" in names
         assert "paws-display-test-1.0.0/east-display-x.service" in names
+        assert "paws-display-test-1.0.0/configure-x-display.sh" in names
         assert (
             "paws-display-test-1.0.0/display_client/assets/themes/east13/theme.json"
             in names

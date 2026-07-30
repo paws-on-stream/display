@@ -159,6 +159,9 @@ install_release() {
   install -o root -g root -m 0644 "${release_dir}/east-display.service" "/etc/systemd/system/${SERVICE_NAME}"
   install -o root -g root -m 0644 "${release_dir}/east-display-x.service" \
     /etc/systemd/system/east-display-x.service
+  install -d -o root -g root -m 0755 /usr/local/lib/paws-on-stream
+  install -o root -g root -m 0755 "${release_dir}/configure-x-display.sh" \
+    /usr/local/lib/paws-on-stream/configure-x-display
   systemctl daemon-reload
 
   local previous=

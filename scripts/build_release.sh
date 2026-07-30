@@ -21,6 +21,7 @@ cp -R "${ROOT_DIR}/display_client" "${PACKAGE_DIR}/display_client"
 cp "${ROOT_DIR}/pyproject.toml" "${ROOT_DIR}/poetry.lock" "${ROOT_DIR}/README.md" "${PACKAGE_DIR}/"
 cp "${ROOT_DIR}/install/east-display.service" \
   "${ROOT_DIR}/install/east-display-x.service" \
+  "${ROOT_DIR}/install/configure-x-display.sh" \
   "${ROOT_DIR}/install/display.env.example" "${PACKAGE_DIR}/"
 cp "${ROOT_DIR}/install/install.sh" "${PACKAGE_DIR}/install.sh"
 rm -rf "${PACKAGE_DIR}/display_client/tests"

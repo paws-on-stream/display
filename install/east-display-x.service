@@ -5,8 +5,9 @@ Before=east-display.service
 
 [Service]
 Type=simple
+EnvironmentFile=-/etc/paws-on-stream/display.env
 ExecStart=/usr/lib/xorg/Xorg :0 -ac -nolisten tcp -noreset -keeptty vt7
-ExecStartPost=/usr/bin/timeout 20 /bin/sh -c 'until /usr/bin/xrandr --display :0 --output HDMI-1 --mode 1920x1080 --rate 50 --primary --pos 0x0 --output HDMI-2 --mode 1920x1080 --rate 50 --pos 1920x0; do sleep 1; done'
+ExecStartPost=/usr/local/lib/paws-on-stream/configure-x-display
 Restart=always
 RestartSec=2
 StandardInput=tty
