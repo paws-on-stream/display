@@ -296,7 +296,10 @@ class DisplayRenderer:
         if mode == "crawling":
             displayed.extend(self._activate_ticker_entries())
 
-        if self._targets and (self._queue or self._ticker_active_entries):
+        show_empty_ticker = mode == "crawling" and self.theme.ticker_always_visible
+        if self._targets and (
+            self._queue or self._ticker_active_entries or show_empty_ticker
+        ):
             self._screen = self._targets[0]
             if mode == "crawling":
                 frame_surface = self._compose_ticker_surface(scroll_speed_px)
@@ -787,10 +790,7 @@ class DisplayRenderer:
         return pygame.transform.smoothscale(surface, (target_w, target_h))
 
     def _compose_ticker_surface(self, scroll_speed_px: int):
-        if not self._ticker_active_entries:
-            return None
-
-        panel_w = self._resolve_panel_width(self.theme.ticker_width)
+        panel_w = self._resolve_ticker_panel_width()
         rendered_entries: list[_TickerEntry] = []
         for entry in self._ticker_active_entries:
             if entry.text_surface is None:
@@ -803,7 +803,7 @@ class DisplayRenderer:
                 entry.width = entry.text_surface.get_width()
             rendered_entries.append(entry)
 
-        if not rendered_entries:
+        if not rendered_entries and not self.theme.ticker_always_visible:
             return None
 
         return self._build_ticker_panel(
@@ -814,7 +814,7 @@ class DisplayRenderer:
 
     def _activate_ticker_entries(self) -> list[tuple[str, int]]:
         skipped: list[tuple[str, int]] = []
-        panel_w = self._resolve_panel_width(self.theme.ticker_width)
+        panel_w = self._resolve_ticker_panel_width()
         next_offset_x = panel_w
         if self._ticker_active_entries:
             next_offset_x = max(
@@ -1020,12 +1020,9 @@ class DisplayRenderer:
         return
 
     def _render_ticker(self, scroll_speed_px: int) -> None:
-        if not self._ticker_active_entries:
-            return
-
         panel_surface = self._build_ticker_panel(
             self._ticker_active_entries,
-            panel_w=self._resolve_panel_width(self.theme.ticker_width),
+            panel_w=self._resolve_ticker_panel_width(),
             scroll_speed_px=scroll_speed_px,
         )
         if panel_surface is None:
@@ -1052,9 +1049,11 @@ class DisplayRenderer:
         line_heights = [
             entry.text_surface.get_height() for entry in entries if entry.text_surface
         ]
-        if not line_heights:
+        if not line_heights and not self.theme.ticker_always_visible:
             return None
-        panel_h = max(line_heights) + (self.theme.ticker_padding_y * 2)
+        panel_h = max(line_heights, default=self.theme.font_size) + (
+            self.theme.ticker_padding_y * 2
+        )
         frame_min_h = self._frame_minimum_height(self._ticker_frame_assets)
         panel_h = max(panel_h, frame_min_h)
 
@@ -1247,6 +1246,12 @@ class DisplayRenderer:
         else:
             width = screen_w + configured_width
         return max(120, min(width, screen_w))
+
+    def _resolve_ticker_panel_width(self) -> int:
+        """Return the unscaled ticker width for its requested visible width."""
+        visible_width = self._resolve_panel_width(self.theme.ticker_width)
+        scale = max(0.01, self.theme.ticker_scale)
+        return max(1, int(round(visible_width / scale)))
 
     def _frame_minimum_height(self, frame_assets) -> int:
         if not frame_assets:

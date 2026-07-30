@@ -73,6 +73,7 @@ def _manifest() -> dict:
             "position": {"x": 40, "y": -120},
             "width": -80,
             "scale": 0.6,
+            "always_visible": True,
             "background": {"color": "#1f2b3a"},
             "text": {"color": "#ffffff", "font_size": 24},
             "padding": {"x": 45, "y": 8},
@@ -109,12 +110,21 @@ def test_east_v3_matches_essential_v2_layout(tmp_path):
     ]
     assert [item.margin_bottom for item in v3.chat_elements] == [4, 10, 0]
     assert Path(v3.frame_middle_tile_image).name == "chat-middle.png"
+    assert v3.ticker_always_visible is True
 
 
 def test_v3_rejects_unknown_template_field_and_traversal():
     manifest = _manifest()
     manifest["chat"]["template"]["elements"][0]["field"] = "python"
     with pytest.raises(ThemeValidationError):
+        validate_v3_manifest(manifest)
+
+
+def test_v3_rejects_non_boolean_ticker_visibility():
+    manifest = _manifest()
+    manifest["ticker"]["always_visible"] = "true"
+
+    with pytest.raises(ThemeValidationError, match="always_visible"):
         validate_v3_manifest(manifest)
     manifest = _manifest()
     manifest["assets"]["chat_top"]["file"] = "../chat-top.png"

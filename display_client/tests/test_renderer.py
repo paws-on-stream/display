@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from types import SimpleNamespace
@@ -92,6 +93,27 @@ def test_crawling_speed_preserves_legacy_velocity_at_50_hz():
     renderer._build_ticker_panel([entry], panel_w=200, scroll_speed_px=3)
 
     assert entry.offset_x == pytest.approx(96.4)
+
+
+def test_empty_crawling_ticker_is_rendered_when_theme_requests_it():
+    renderer = DisplayRenderer(
+        theme=replace(_theme(), ticker_always_visible=True), dev_mode=True
+    )
+    renderer._screen = type("Screen", (), {"get_width": lambda self: 200})()
+
+    panel = renderer._compose_ticker_surface(scroll_speed_px=3)
+
+    assert panel is not None
+    assert panel.get_width() == 120
+
+
+def test_ticker_width_compensates_for_its_scale():
+    renderer = DisplayRenderer(
+        theme=replace(_theme(), ticker_width=-20, ticker_scale=0.6), dev_mode=True
+    )
+    renderer._screen = type("Screen", (), {"get_width": lambda self: 200})()
+
+    assert renderer._resolve_ticker_panel_width() == 300
 
 
 def test_crawling_skips_and_acknowledges_non_text_messages(monkeypatch):

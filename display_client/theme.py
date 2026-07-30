@@ -72,6 +72,7 @@ class Theme:
     ticker_padding_x: int = 24
     ticker_padding_y: int = 12
     ticker_scale: float = 1.0
+    ticker_always_visible: bool = False
     ticker_separator: str = "  •  "
     ticker_frame_top_image: str = ""
     ticker_frame_middle_tile_image: str = ""
@@ -234,6 +235,9 @@ def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dic
     for element in elements:
         if not isinstance(element, dict) or element.get("field") not in TEMPLATE_FIELDS:
             raise ThemeValidationError("Unsupported template field")
+    ticker = _require_mapping(data, "ticker")
+    if "always_visible" in ticker and not isinstance(ticker["always_visible"], bool):
+        raise ThemeValidationError("ticker.always_visible must be a boolean")
     if theme_path is not None:
         for asset in assets.values():
             candidate = (theme_path.parent / str(asset["file"])).resolve()
@@ -372,6 +376,7 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
         ticker_padding_x=_safe_padding(ticker_padding.get("x", 24), fallback=24),
         ticker_padding_y=_safe_padding(ticker_padding.get("y", 12), fallback=12),
         ticker_scale=_safe_scale(ticker.get("scale", 1.0), fallback=1.0),
+        ticker_always_visible=bool(ticker.get("always_visible", False)),
         ticker_separator=str(ticker.get("separator", "  •  ")),
         ticker_frame_top_image=_asset_path(base_dir, ticker_frame.get("top", "")),
         ticker_frame_middle_tile_image=_asset_path(
