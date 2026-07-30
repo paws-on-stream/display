@@ -108,7 +108,11 @@ Beispiel:
     "position": { "x": 40, "y": -120 },
     "width": -80,
     "scale": 0.6,
-    "background": { "color": "#1f2b3a" },
+    "background": {
+      "color": "#1f2b3a",
+      "border": { "color": "#38bdf8", "width": 2, "radius": 19 },
+      "shadow": { "color": "#000000", "opacity": 0.35, "offset_x": 0, "offset_y": 12, "blur": 32 }
+    },
     "text": { "color": "#ffffff", "font_size": 24 },
     "padding": { "x": 45, "y": 8 },
     "separator": "  •  "
@@ -119,6 +123,11 @@ Beispiel:
 
 Wenn Frame-Assets fehlen oder nicht geladen werden können, fällt der Renderer
 automatisch auf Farbbubbles zurück.
+
+Für Ticker mit Farb-Hintergrund sind `background.border` und
+`background.shadow` optional. Sie definieren Kontur, Eckenradius und Schatten
+im unskalierten Theme-Koordinatenraum. Fehlende Werte erhalten das bisherige
+rechteckige Erscheinungsbild; der Schatten wird im Luma-Output nicht gezeichnet.
 
 Lokale v2-Themes bleiben unterstützt. Zentrale Themes verwenden Schema v3 und
 werden vollständig geprüft und erst danach atomar unter `THEME_CACHE_DIR`

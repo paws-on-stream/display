@@ -116,6 +116,70 @@ def test_ticker_width_compensates_for_its_scale():
     assert renderer._resolve_ticker_panel_width() == 300
 
 
+def test_ticker_panel_draws_rounded_border_and_clips_its_corners():
+    renderer = DisplayRenderer(
+        theme=replace(
+            _theme(),
+            ticker_always_visible=True,
+            ticker_border_color=(56, 189, 248),
+            ticker_border_width=2,
+            ticker_border_radius=12,
+        ),
+        dev_mode=True,
+    )
+
+    panel = renderer._build_ticker_panel([], panel_w=120, scroll_speed_px=0)
+
+    assert panel.get_at((0, 0)).a == 0
+    assert panel.get_at((0, 20))[:3] == (56, 189, 248)
+    assert panel.get_at((60, 20))[:3] == (32, 32, 32)
+
+
+def test_ticker_shadow_keeps_panel_anchor_and_is_skipped_for_luma(monkeypatch):
+    class Target:
+        def __init__(self, *, luma_mode):
+            self.luma_mode = luma_mode
+            self.blits = []
+
+        def get_width(self):
+            return 200
+
+        def get_height(self):
+            return 100
+
+        def blit(self, surface, position):
+            self.blits.append((surface, position))
+
+    theme = replace(
+        _theme(),
+        ticker_always_visible=True,
+        ticker_shadow_opacity=0.35,
+        ticker_shadow_offset_y=12,
+        ticker_shadow_blur=32,
+    )
+    renderer = DisplayRenderer(theme=theme, dev_mode=True)
+    primary = Target(luma_mode=False)
+    renderer._screen = primary
+    renderer._render_ticker(scroll_speed_px=0)
+
+    assert len(primary.blits) == 2
+    panel_position = primary.blits[-1][1]
+    shadow_position = primary.blits[0][1]
+    assert shadow_position[0] < panel_position[0]
+    assert shadow_position[1] < panel_position[1]
+
+    luma = Target(luma_mode=True)
+    renderer._screen = luma
+    monkeypatch.setattr(
+        renderer,
+        "_build_ticker_shadow",
+        lambda panel: pytest.fail("luma output must not render the ticker shadow"),
+    )
+    renderer._render_ticker(scroll_speed_px=0)
+
+    assert len(luma.blits) == 1
+
+
 def test_crawling_skips_and_acknowledges_non_text_messages(monkeypatch):
     renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
     renderer._targets = [

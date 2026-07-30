@@ -74,7 +74,17 @@ def _manifest() -> dict:
             "width": -80,
             "scale": 0.6,
             "always_visible": True,
-            "background": {"color": "#1f2b3a"},
+            "background": {
+                "color": "#1f2b3a",
+                "border": {"color": "#38bdf8", "width": 2, "radius": 19},
+                "shadow": {
+                    "color": "#000000",
+                    "opacity": 0.35,
+                    "offset_x": 0,
+                    "offset_y": 12,
+                    "blur": 32,
+                },
+            },
             "text": {"color": "#ffffff", "font_size": 24},
             "padding": {"x": 45, "y": 8},
         },
@@ -111,6 +121,8 @@ def test_east_v3_matches_essential_v2_layout(tmp_path):
     assert [item.margin_bottom for item in v3.chat_elements] == [4, 10, 0]
     assert Path(v3.frame_middle_tile_image).name == "chat-middle.png"
     assert v3.ticker_always_visible is True
+    assert v3.ticker_border_radius == 19
+    assert v3.ticker_shadow_blur == 32
 
 
 def test_v3_rejects_unknown_template_field_and_traversal():
@@ -129,6 +141,26 @@ def test_v3_rejects_non_boolean_ticker_visibility():
     manifest = _manifest()
     manifest["assets"]["chat_top"]["file"] = "../chat-top.png"
     with pytest.raises(ThemeValidationError):
+        validate_v3_manifest(manifest)
+
+
+@pytest.mark.parametrize(
+    ("path", "value"),
+    [
+        (("border", "color"), "blue"),
+        (("border", "width"), 33),
+        (("border", "radius"), -1),
+        (("shadow", "opacity"), 1.1),
+        (("shadow", "offset_y"), 201),
+        (("shadow", "blur"), -1),
+    ],
+)
+def test_v3_rejects_invalid_ticker_decoration(path, value):
+    manifest = _manifest()
+    section, key = path
+    manifest["ticker"]["background"][section][key] = value
+
+    with pytest.raises(ThemeValidationError, match="ticker.background"):
         validate_v3_manifest(manifest)
 
 

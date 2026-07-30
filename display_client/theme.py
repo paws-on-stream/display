@@ -58,6 +58,14 @@ class Theme:
     ticker_text_color: tuple[int, int, int]
     font_name: str
     font_size: int
+    ticker_border_color: tuple[int, int, int] = (0, 0, 0)
+    ticker_border_width: int = 0
+    ticker_border_radius: int = 0
+    ticker_shadow_color: tuple[int, int, int] = (0, 0, 0)
+    ticker_shadow_opacity: float = 0.0
+    ticker_shadow_offset_x: int = 0
+    ticker_shadow_offset_y: int = 0
+    ticker_shadow_blur: int = 0
     frame_top_image: str = ""
     frame_middle_tile_image: str = ""
     frame_bottom_image: str = ""
@@ -238,6 +246,7 @@ def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dic
     ticker = _require_mapping(data, "ticker")
     if "always_visible" in ticker and not isinstance(ticker["always_visible"], bool):
         raise ThemeValidationError("ticker.always_visible must be a boolean")
+    _validate_ticker_decoration(ticker)
     if theme_path is not None:
         for asset in assets.values():
             candidate = (theme_path.parent / str(asset["file"])).resolve()
@@ -300,6 +309,8 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
     ticker_text = _mapping(ticker.get("text"))
     ticker_padding = _mapping(ticker.get("padding"))
     ticker_frame = _mapping(ticker_background.get("frame"))
+    ticker_border = _mapping(ticker_background.get("border"))
+    ticker_shadow = _mapping(ticker_background.get("shadow"))
     luma = _mapping(data.get("luma"))
     default_size = _safe_font_size(
         font_size_override,
@@ -362,6 +373,24 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
         ticker_text_color=_parse_rgb(str(ticker_text.get("color", "#ffffff"))),
         font_name=_asset_path(base_dir, default_font.get("file", "freesansbold.ttf")),
         font_size=default_size,
+        ticker_border_color=_safe_rgb(ticker_border.get("color"), fallback=(0, 0, 0)),
+        ticker_border_width=_safe_range(
+            ticker_border.get("width", 0), fallback=0, minimum=0, maximum=32
+        ),
+        ticker_border_radius=_safe_range(
+            ticker_border.get("radius", 0), fallback=0, minimum=0, maximum=200
+        ),
+        ticker_shadow_color=_safe_rgb(ticker_shadow.get("color"), fallback=(0, 0, 0)),
+        ticker_shadow_opacity=_safe_opacity(ticker_shadow.get("opacity", 0)),
+        ticker_shadow_offset_x=_safe_signed_range(
+            ticker_shadow.get("offset_x", 0), fallback=0, limit=200
+        ),
+        ticker_shadow_offset_y=_safe_signed_range(
+            ticker_shadow.get("offset_y", 0), fallback=0, limit=200
+        ),
+        ticker_shadow_blur=_safe_range(
+            ticker_shadow.get("blur", 0), fallback=0, minimum=0, maximum=200
+        ),
         frame_top_image=_asset_path(base_dir, chat_frame.get("top", "")),
         frame_middle_tile_image=_asset_path(base_dir, chat_frame.get("middle", "")),
         frame_bottom_image=_asset_path(base_dir, chat_frame.get("bottom", "")),
@@ -468,6 +497,106 @@ def _parse_rgb(value: str) -> tuple[int, int, int]:
     if len(hex_color) != 6:
         return (0, 0, 0)
     return tuple(int(hex_color[i : i + 2], 16) for i in (0, 2, 4))
+
+
+def _safe_rgb(value: object, *, fallback: tuple[int, int, int]) -> tuple[int, int, int]:
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        return fallback
+    return _parse_rgb(value)
+
+
+def _safe_range(value: object, *, fallback: int, minimum: int, maximum: int) -> int:
+    if isinstance(value, bool):
+        return fallback
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return max(minimum, min(parsed, maximum))
+
+
+def _safe_signed_range(value: object, *, fallback: int, limit: int) -> int:
+    return _safe_range(value, fallback=fallback, minimum=-limit, maximum=limit)
+
+
+def _safe_opacity(value: object) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(parsed, 1.0))
+
+
+def _validate_ticker_decoration(ticker: dict) -> None:
+    background = _mapping(ticker.get("background"))
+    if "border" in background:
+        border = background["border"]
+        if not isinstance(border, dict):
+            raise ThemeValidationError("ticker.background.border must be an object")
+        _validate_color(border.get("color"), "ticker.background.border.color")
+        _validate_integer(
+            border.get("width"), "ticker.background.border.width", minimum=0, maximum=32
+        )
+        _validate_integer(
+            border.get("radius"),
+            "ticker.background.border.radius",
+            minimum=0,
+            maximum=200,
+        )
+    if "shadow" in background:
+        shadow = background["shadow"]
+        if not isinstance(shadow, dict):
+            raise ThemeValidationError("ticker.background.shadow must be an object")
+        _validate_color(shadow.get("color"), "ticker.background.shadow.color")
+        _validate_number(
+            shadow.get("opacity"),
+            "ticker.background.shadow.opacity",
+            minimum=0,
+            maximum=1,
+        )
+        for key in ("offset_x", "offset_y"):
+            _validate_integer(
+                shadow.get(key),
+                f"ticker.background.shadow.{key}",
+                minimum=-200,
+                maximum=200,
+            )
+        _validate_integer(
+            shadow.get("blur"), "ticker.background.shadow.blur", minimum=0, maximum=200
+        )
+
+
+def _validate_color(value: object, label: str) -> None:
+    if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+        raise ThemeValidationError(f"Invalid {label}")
+
+
+def _validate_integer(value: object, label: str, *, minimum: int, maximum: int) -> None:
+    valid = (
+        not isinstance(value, bool)
+        and isinstance(value, int)
+        and minimum <= value <= maximum
+    )
+    if not valid:
+        raise ThemeValidationError(f"Invalid {label}")
+
+
+def _validate_number(
+    value: object,
+    label: str,
+    *,
+    minimum: float,
+    maximum: float,
+) -> None:
+    valid = (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and minimum <= value <= maximum
+    )
+    if not valid:
+        raise ThemeValidationError(f"Invalid {label}")
 
 
 def _safe_font_size(override: int, fallback: int) -> int:

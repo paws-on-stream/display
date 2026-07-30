@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 from display_client.theme import load_theme
 
@@ -244,3 +245,16 @@ def test_load_theme_v2_resolves_assets_and_template(tmp_path):
         "content",
     ]
     assert theme.luma_mode == "opaque-content"
+
+
+def test_local_east13_defines_ticker_decoration():
+    themes = Path(__file__).parents[1] / "assets" / "themes"
+
+    theme = load_theme("east13", themes, font_size_override=24)
+
+    assert theme.ticker_border_color == (56, 189, 248)
+    assert theme.ticker_border_width == 2
+    assert theme.ticker_border_radius == 19
+    assert theme.ticker_shadow_opacity == 0.35
+    assert theme.ticker_shadow_offset_y == 12
+    assert theme.ticker_shadow_blur == 32

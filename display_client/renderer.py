@@ -1028,15 +1028,21 @@ class DisplayRenderer:
         if panel_surface is None:
             return
         panel_surface = self._apply_scale(panel_surface, self.theme.ticker_scale)
-        if self._screen.luma_mode:
-            panel_surface = self._to_luma_mask(panel_surface)
-
         panel_x, panel_y = self._resolve_position(
             x=self.theme.ticker_x,
             y=self.theme.ticker_y,
             bubble_w=panel_surface.get_width(),
             bubble_h=panel_surface.get_height(),
         )
+        if self._screen.luma_mode:
+            panel_surface = self._to_luma_mask(panel_surface)
+        else:
+            shadow = self._build_ticker_shadow(panel_surface)
+            if shadow is not None:
+                shadow_surface, margin_x, margin_y = shadow
+                self._screen.blit(
+                    shadow_surface, (panel_x - margin_x, panel_y - margin_y)
+                )
         self._screen.blit(panel_surface, (panel_x, panel_y))
 
     def _build_ticker_panel(
@@ -1057,6 +1063,7 @@ class DisplayRenderer:
         frame_min_h = self._frame_minimum_height(self._ticker_frame_assets)
         panel_h = max(panel_h, frame_min_h)
 
+        clip_mask = None
         if self._ticker_frame_assets:
             panel = self._build_framed_panel(
                 width=panel_w,
@@ -1065,7 +1072,24 @@ class DisplayRenderer:
             )
         else:
             panel = pygame.Surface((panel_w, panel_h), flags=pygame.SRCALPHA)
-            panel.fill(self.theme.ticker_color)
+            if self.theme.ticker_border_radius:
+                clip_mask = pygame.Surface((panel_w, panel_h), flags=pygame.SRCALPHA)
+                clip_mask.fill((0, 0, 0, 0))
+                pygame.draw.rect(
+                    clip_mask,
+                    (255, 255, 255, 255),
+                    clip_mask.get_rect(),
+                    border_radius=min(
+                        self.theme.ticker_border_radius, panel_w // 2, panel_h // 2
+                    ),
+                )
+                panel.blit(clip_mask, (0, 0))
+                panel.fill(
+                    self.theme.ticker_color,
+                    special_flags=pygame.BLEND_RGBA_MULT,
+                )
+            else:
+                panel.fill(self.theme.ticker_color)
 
         # The backend value historically meant pixels per 60 Hz update. Scaling
         # preserves the visible crawling speed when production runs at 50 Hz.
@@ -1077,7 +1101,57 @@ class DisplayRenderer:
                 continue
             panel.blit(text_surface, (round(entry.offset_x), y_cursor))
             entry.offset_x -= speed
+        if clip_mask is not None:
+            panel.blit(clip_mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+        if not self._ticker_frame_assets and self.theme.ticker_border_width:
+            pygame.draw.rect(
+                panel,
+                self.theme.ticker_border_color,
+                panel.get_rect(),
+                width=min(self.theme.ticker_border_width, panel_w // 2, panel_h // 2),
+                border_radius=min(
+                    self.theme.ticker_border_radius, panel_w // 2, panel_h // 2
+                ),
+            )
         return panel
+
+    def _build_ticker_shadow(self, panel_surface):
+        if self.theme.ticker_shadow_opacity <= 0 or self.theme.ticker_shadow_blur <= 0:
+            return None
+        scale = self.theme.ticker_scale
+        blur = max(1, int(round(self.theme.ticker_shadow_blur * scale)))
+        offset_x = int(round(self.theme.ticker_shadow_offset_x * scale))
+        offset_y = int(round(self.theme.ticker_shadow_offset_y * scale))
+        radius = max(0, int(round(self.theme.ticker_border_radius * scale)))
+        margin_x = blur + abs(offset_x)
+        margin_y = blur + abs(offset_y)
+        shadow = pygame.Surface(
+            (
+                panel_surface.get_width() + margin_x * 2,
+                panel_surface.get_height() + margin_y * 2,
+            ),
+            flags=pygame.SRCALPHA,
+        )
+        shadow_rect = pygame.Rect(
+            margin_x + offset_x,
+            margin_y + offset_y,
+            panel_surface.get_width(),
+            panel_surface.get_height(),
+        )
+        layers = min(16, blur)
+        for layer in range(layers, 0, -1):
+            spread = max(1, round(blur * layer / layers))
+            alpha = max(1, round(255 * self.theme.ticker_shadow_opacity / (layer + 1)))
+            expanded = shadow_rect.inflate(spread * 2, spread * 2)
+            pygame.draw.rect(
+                shadow,
+                (*self.theme.ticker_shadow_color, alpha),
+                expanded,
+                border_radius=min(
+                    radius + spread, expanded.width // 2, expanded.height // 2
+                ),
+            )
+        return shadow, margin_x, margin_y
 
     def _render_color_bubble(self, *, text_surface):
         pad_x = 12
