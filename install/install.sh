@@ -12,6 +12,15 @@ VERSION=
 EXPECTED_SHA256=
 NO_START=false
 KEEP_RELEASES=3
+INSTALL_TEMPORARY=
+
+cleanup_install_temporary() {
+  if [[ -n ${INSTALL_TEMPORARY} ]]; then
+    rm -rf -- "${INSTALL_TEMPORARY}"
+  fi
+}
+
+trap cleanup_install_temporary EXIT
 
 usage() {
   cat <<EOF
@@ -118,9 +127,8 @@ install_release() {
   [[ -n ${VERSION} ]] || die "--version is required"
   [[ ${VERSION} =~ ^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$ ]] || die "invalid version"
   prepare_host
-  local temporary
-  temporary=$(mktemp -d)
-  trap 'rm -rf "${temporary}"' EXIT
+  INSTALL_TEMPORARY=$(mktemp -d)
+  local temporary=${INSTALL_TEMPORARY}
   if [[ -z ${ARTIFACT} ]]; then
     ARTIFACT="${temporary}/release.tar.gz"
     download_release "${ARTIFACT}"
