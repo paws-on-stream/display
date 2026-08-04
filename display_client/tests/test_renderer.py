@@ -117,7 +117,9 @@ def test_ticker_height_does_not_change_with_its_entries():
         ),
         dev_mode=True,
     )
-    entry = SimpleNamespace(text_surface=pygame.Surface((40, 10), pygame.SRCALPHA))
+    entry = SimpleNamespace(
+        text_surface=pygame.Surface((40, 10), pygame.SRCALPHA), offset_x=0.0
+    )
 
     empty = renderer._build_ticker_panel([], panel_w=120, scroll_speed_px=0)
     populated = renderer._build_ticker_panel([entry], panel_w=120, scroll_speed_px=0)
