@@ -116,6 +116,34 @@ def test_ticker_width_compensates_for_its_scale():
     assert renderer._resolve_ticker_panel_width() == 300
 
 
+def test_skip_current_discards_only_the_front_chat_entry():
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    renderer.enqueue_messages([_message("first"), _message("second")])
+
+    skipped = renderer.skip_current(mode="chat")
+
+    assert skipped == ("first", 0)
+    assert [entry.message.message_id for entry in renderer._queue] == ["second"]
+
+
+def test_skip_current_discards_leftmost_active_crawling_entry():
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    renderer._ticker_active_entries.extend(
+        [
+            SimpleNamespace(message=_message("first")),
+            SimpleNamespace(message=_message("second")),
+        ]
+    )
+    renderer._queued_ids.update({"first", "second"})
+
+    skipped = renderer.skip_current(mode="crawling")
+
+    assert skipped == ("first", 0)
+    assert [entry.message.message_id for entry in renderer._ticker_active_entries] == [
+        "second"
+    ]
+
+
 def test_ticker_panel_draws_rounded_border_and_clips_its_corners():
     renderer = DisplayRenderer(
         theme=replace(
@@ -177,6 +205,48 @@ def test_ticker_shadow_keeps_panel_anchor_and_is_skipped_for_luma(monkeypatch):
     )
     renderer._render_ticker(scroll_speed_px=0)
 
+    assert len(luma.blits) == 1
+
+
+def test_update_renders_ticker_shadow_only_on_primary_output():
+    class Target:
+        def __init__(self, *, luma_mode):
+            self.luma_mode = luma_mode
+            self.blits = []
+
+        def fill(self, color):
+            pass
+
+        def present(self):
+            pass
+
+        def get_width(self):
+            return 200
+
+        def get_height(self):
+            return 100
+
+        def blit(self, surface, position):
+            self.blits.append((surface, position))
+
+    renderer = DisplayRenderer(
+        theme=replace(
+            _theme(),
+            ticker_always_visible=True,
+            ticker_shadow_opacity=0.35,
+            ticker_shadow_offset_y=12,
+            ticker_shadow_blur=32,
+        ),
+        dev_mode=True,
+    )
+    primary = Target(luma_mode=False)
+    luma = Target(luma_mode=True)
+    renderer._targets = [primary, luma]
+    renderer._screen = primary
+
+    renderer.update(duration_sec=10, mode="crawling", scroll_speed_px=0)
+
+    assert len(primary.blits) == 2
     assert len(luma.blits) == 1
 
 

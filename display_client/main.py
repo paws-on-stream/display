@@ -168,6 +168,10 @@ def _run_loop(
 
             if state_manager.consume_clear_request():
                 renderer.clear()
+            if state_manager.consume_skip_request():
+                skipped = renderer.skip_current(mode=settings.display_mode)
+                if skipped is not None:
+                    cache.queue_display_ack(*skipped)
 
             if last_mode != runtime.mode and runtime.mode == "running":
                 cutoff = runtime.pause_timestamp or runtime.killswitch_timestamp

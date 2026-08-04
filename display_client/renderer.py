@@ -338,6 +338,14 @@ class DisplayRenderer:
                         bubble_w=surface.get_width(),
                         bubble_h=surface.get_height(),
                     )
+                if mode == "crawling" and not target.luma_mode:
+                    shadow = self._build_ticker_shadow(surface)
+                    if shadow is not None:
+                        shadow_surface, margin_x, margin_y = shadow
+                        target.blit(
+                            shadow_surface,
+                            (pos[0] - margin_x, pos[1] - margin_y),
+                        )
                 target.blit(surface, pos)
             target.present()
 
@@ -884,6 +892,20 @@ class DisplayRenderer:
         for target in self._targets:
             target.fill((0, 0, 0))
             target.present()
+
+    def skip_current(self, *, mode: str) -> tuple[str, int] | None:
+        """Discard the currently visible item while preserving the remaining queue."""
+        if mode == "crawling" and self._ticker_active_entries:
+            removed = self._ticker_active_entries.popleft()
+            self._queued_ids.discard(removed.message.message_id)
+            if not self._ticker_active_entries:
+                self._ticker_panel_width = 0
+            return removed.message.message_id, 0
+        if self._queue:
+            removed = self._queue.popleft()
+            self._queued_ids.discard(removed.message.message_id)
+            return removed.message.message_id, 0
+        return None
 
     def _render_overlay(self, mode: str, scroll_speed_px: int) -> None:
         if not pygame or not self._screen or not self._font:

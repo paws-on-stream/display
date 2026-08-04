@@ -10,7 +10,7 @@ Raspberry-Pi-Display-Client für **Paws on Stream**.
 - Harte Input-Sanitization vor Cache/Rendering
 - Pygame-Renderer (Chat + Crawling)
 - Theme-Loader mit JSON-Themes und Runtime-Switch
-- Lokale Regie-API (`/api/killswitch`, `/api/pause`, `/api/resume`, `/api/clear`)
+- Lokale Regie-API (`/api/killswitch`, `/api/pause`, `/api/resume`, `/api/clear`, `/api/skip`)
 - SQLite-Cache + lokaler Medien-Cache
 - Statisches und animiertes WebP mit Alpha und originalen Frame-Dauern
 - Persistente Display-Ack-Retries und letzter gültiger Settings-Stand
@@ -52,6 +52,7 @@ Header: `X-Killswitch-Token: <token>`
 - `POST /api/pause`
 - `POST /api/resume`
 - `POST /api/clear`
+- `POST /api/skip` — verwirft nur die aktuelle Nachricht und setzt die Queue fort
 - `GET /health`
 - `GET /readiness`
 

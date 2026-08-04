@@ -53,6 +53,25 @@ def test_regie_health_and_clear_are_signalled():
     assert state.consume_clear_request() is True
 
 
+def test_regie_skip_is_authorized_and_signalled():
+    state = StateManager()
+    app = create_regie_app(
+        state_manager=state,
+        killswitch_token="secret",
+        on_clear=lambda: None,
+    )
+    client = TestClient(app)
+
+    response = client.post(
+        "/api/skip",
+        headers={"X-Killswitch-Token": "secret"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "skip_requested"}
+    assert state.consume_skip_request() is True
+
+
 def test_killswitch_fanout_reaches_each_local_display():
     """Model the Companion fan-out to two independent Pi regie APIs."""
     displays = []

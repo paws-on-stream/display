@@ -71,4 +71,10 @@ def create_regie_app(
         on_clear()
         return ActionResponse(status="cleared")
 
+    @app.post("/api/skip", response_model=ActionResponse)
+    def skip(x_killswitch_token: str = Header(default=None)):
+        _authorize(x_killswitch_token)
+        state_manager.request_skip()
+        return ActionResponse(status="skip_requested")
+
     return app
