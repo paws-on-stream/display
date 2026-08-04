@@ -136,6 +136,7 @@ class DisplayRenderer:
         self._font_backend: str | None = None
         self._ticker_font = None
         self._ticker_font_backend: str | None = None
+        self._ticker_line_height = self.theme.ticker_font_size or self.theme.font_size
         self._frame_assets: tuple[object, object, object] | None = None
         self._ticker_frame_assets: tuple[object, object, object] | None = None
         self._ticker_active_entries: deque[_TickerEntry] = deque()
@@ -928,6 +929,7 @@ class DisplayRenderer:
         self._font_backend = None
         self._ticker_font = None
         self._ticker_font_backend = None
+        self._ticker_line_height = self.theme.ticker_font_size or self.theme.font_size
         self._styled_font_cache.clear()
         if pygame is None:
             return
@@ -939,6 +941,10 @@ class DisplayRenderer:
                 self.theme.ticker_font_size or self.theme.font_size,
             )
             self._ticker_font_backend = "font"
+            self._ticker_line_height = max(
+                self._ticker_line_height,
+                self._ticker_font.get_linesize(),
+            )
             return
         except Exception as exc:
             LOGGER.warning("pygame.font unavailable, falling back to freetype: %s", exc)
@@ -952,6 +958,10 @@ class DisplayRenderer:
                 None, self.theme.ticker_font_size or self.theme.font_size
             )
             self._ticker_font_backend = "freetype"
+            self._ticker_line_height = max(
+                self._ticker_line_height,
+                self._ticker_font.get_sized_height(),
+            )
         except Exception as exc:
             LOGGER.error("No usable pygame text backend available: %s", exc)
 
@@ -1091,14 +1101,10 @@ class DisplayRenderer:
         panel_w: int,
         scroll_speed_px: int,
     ):
-        line_heights = [
-            entry.text_surface.get_height() for entry in entries if entry.text_surface
-        ]
-        if not line_heights and not self.theme.ticker_always_visible:
+        has_entries = any(entry.text_surface is not None for entry in entries)
+        if not has_entries and not self.theme.ticker_always_visible:
             return None
-        panel_h = max(line_heights, default=self.theme.font_size) + (
-            self.theme.ticker_padding_y * 2
-        )
+        panel_h = self._ticker_line_height + self.theme.ticker_padding_y * 2
         frame_min_h = self._frame_minimum_height(self._ticker_frame_assets)
         panel_h = max(panel_h, frame_min_h)
 

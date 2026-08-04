@@ -107,6 +107,24 @@ def test_empty_crawling_ticker_is_rendered_when_theme_requests_it():
     assert panel.get_width() == 120
 
 
+def test_ticker_height_does_not_change_with_its_entries():
+    renderer = DisplayRenderer(
+        theme=replace(
+            _theme(),
+            ticker_always_visible=True,
+            ticker_font_size=40,
+            ticker_padding_y=8,
+        ),
+        dev_mode=True,
+    )
+    entry = SimpleNamespace(text_surface=pygame.Surface((40, 10), pygame.SRCALPHA))
+
+    empty = renderer._build_ticker_panel([], panel_w=120, scroll_speed_px=0)
+    populated = renderer._build_ticker_panel([entry], panel_w=120, scroll_speed_px=0)
+
+    assert empty.get_height() == populated.get_height() == 56
+
+
 def test_ticker_width_compensates_for_its_scale():
     renderer = DisplayRenderer(
         theme=replace(_theme(), ticker_width=-20, ticker_scale=0.6), dev_mode=True
