@@ -1,4 +1,3 @@
-import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -94,17 +93,6 @@ def test_crawling_speed_preserves_legacy_velocity_at_50_hz():
     renderer._build_ticker_panel([entry], panel_w=200, scroll_speed_px=3)
 
     assert entry.offset_x == pytest.approx(96.4)
-
-
-def test_crawling_motion_is_time_based_and_preserves_60_hz_velocity(monkeypatch):
-    renderer = DisplayRenderer(theme=_theme(), dev_mode=True, render_fps=50)
-    timestamps = iter((100.0, 100.01))
-    monkeypatch.setattr(
-        "display_client.renderer.time.monotonic", lambda: next(timestamps)
-    )
-
-    assert renderer._ticker_motion_px(3) == pytest.approx(3.6)
-    assert renderer._ticker_motion_px(3) == pytest.approx(1.8)
 
 
 def test_empty_crawling_ticker_is_rendered_when_theme_requests_it():
@@ -961,7 +949,6 @@ def test_ticker_messages_start_at_beginning_and_disappear(monkeypatch):
         first.offset_x + first.width + renderer.theme.ticker_padding_x
     )
 
-    renderer._last_ticker_frame_at = time.monotonic() - 1 / renderer.render_fps
     renderer.update(duration_sec=100, mode="crawling", scroll_speed_px=1000)
     assert len(renderer._ticker_active_entries) == 0
 

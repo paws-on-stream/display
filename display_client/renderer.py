@@ -148,7 +148,6 @@ class DisplayRenderer:
         )
         self._media_futures: dict[str, Future] = {}
         self._last_mode: str | None = None
-        self._last_ticker_frame_at: float | None = None
         self._close_requested = False
 
     def start(self) -> None:
@@ -296,12 +295,8 @@ class DisplayRenderer:
         self._last_mode = mode
 
         frame_surface = None
-        ticker_motion_px = None
         if mode == "crawling":
             displayed.extend(self._activate_ticker_entries())
-            ticker_motion_px = self._ticker_motion_px(scroll_speed_px)
-        else:
-            self._last_ticker_frame_at = None
 
         show_empty_ticker = mode == "crawling" and self.theme.ticker_always_visible
         if self._targets and (
@@ -309,9 +304,7 @@ class DisplayRenderer:
         ):
             self._screen = self._targets[0]
             if mode == "crawling":
-                frame_surface = self._compose_ticker_surface(
-                    scroll_speed_px, motion_px=ticker_motion_px
-                )
+                frame_surface = self._compose_ticker_surface(scroll_speed_px)
             else:
                 frame_surface = self._compose_chat_surface(
                     now=now, duration_sec=duration_sec
@@ -806,12 +799,7 @@ class DisplayRenderer:
         target_h = max(1, int(surface.get_height() * scale))
         return pygame.transform.smoothscale(surface, (target_w, target_h))
 
-    def _compose_ticker_surface(
-        self,
-        scroll_speed_px: int,
-        *,
-        motion_px: float | None = None,
-    ):
+    def _compose_ticker_surface(self, scroll_speed_px: int):
         panel_w = self._resolve_ticker_panel_width()
         rendered_entries: list[_TickerEntry] = []
         for entry in self._ticker_active_entries:
@@ -833,7 +821,6 @@ class DisplayRenderer:
             rendered_entries,
             panel_w=panel_w,
             scroll_speed_px=scroll_speed_px,
-            motion_px=motion_px,
         )
 
     def _activate_ticker_entries(self) -> list[tuple[str, int]]:
@@ -1076,7 +1063,6 @@ class DisplayRenderer:
             self._ticker_active_entries,
             panel_w=self._resolve_ticker_panel_width(),
             scroll_speed_px=scroll_speed_px,
-            motion_px=self._ticker_motion_px(scroll_speed_px),
         )
         if panel_surface is None:
             return
@@ -1104,7 +1090,6 @@ class DisplayRenderer:
         *,
         panel_w: int,
         scroll_speed_px: int,
-        motion_px: float | None = None,
     ):
         line_heights = [
             entry.text_surface.get_height() for entry in entries if entry.text_surface
@@ -1147,11 +1132,7 @@ class DisplayRenderer:
 
         # The backend value historically meant pixels per 60 Hz update. Scaling
         # preserves the visible crawling speed when production runs at 50 Hz.
-        speed = (
-            max(0.0, float(scroll_speed_px)) * 60.0 / self.render_fps
-            if motion_px is None
-            else motion_px
-        )
+        speed = max(0.0, float(scroll_speed_px)) * 60.0 / self.render_fps
         y_cursor = self.theme.ticker_padding_y
         for entry in entries:
             text_surface = entry.text_surface
@@ -1172,16 +1153,6 @@ class DisplayRenderer:
                 ),
             )
         return panel
-
-    def _ticker_motion_px(self, scroll_speed_px: int) -> float:
-        """Convert the legacy 60-Hz speed setting into a time-based distance."""
-        now = time.monotonic()
-        previous = self._last_ticker_frame_at
-        self._last_ticker_frame_at = now
-        elapsed = 1 / self.render_fps if previous is None else now - previous
-        # Avoid a large jump after a debugger pause or a stalled display server.
-        elapsed = max(0.0, min(elapsed, 0.25))
-        return max(0.0, float(scroll_speed_px)) * 60.0 * elapsed
 
     def _build_ticker_shadow(self, panel_surface):
         if self.theme.ticker_shadow_opacity <= 0 or self.theme.ticker_shadow_blur <= 0:
