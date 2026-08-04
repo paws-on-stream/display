@@ -197,6 +197,41 @@ def test_download_activates_only_complete_verified_package(tmp_path):
     }
 
 
+def test_download_uses_declared_asset_urls(tmp_path):
+    manifest = _manifest()
+    for asset_id, asset in manifest["assets"].items():
+        asset["url"] = f"https://themes.example/assets/{asset_id}/"
+    source = THEMES / "east13"
+
+    def handler(request: httpx.Request):
+        if request.url.path == "/east13/theme.json":
+            return httpx.Response(
+                200, json=manifest, headers={"Content-Type": "application/json"}
+            )
+        asset_id = request.url.path.rstrip("/").rsplit("/", 1)[-1]
+        filename = manifest["assets"][asset_id]["file"]
+        return httpx.Response(
+            200,
+            content=(source / filename).read_bytes(),
+            headers={"Content-Type": "image/png"},
+        )
+
+    manager = ThemePackageManager(
+        local_theme_dir=THEMES,
+        cache_dir=tmp_path,
+        allowed_hosts=("themes.example",),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    theme = manager.resolve(
+        theme_id="east13",
+        version="3.0.0",
+        manifest_url="https://themes.example/east13/theme.json",
+    )
+
+    assert theme.name == "east13"
+
+
 def test_bad_checksum_does_not_replace_active_and_corrupt_cache_falls_back(tmp_path):
     package = tmp_path / "east13" / "3.0.0"
     manifest = _manifest()

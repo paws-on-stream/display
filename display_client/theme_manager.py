@@ -120,7 +120,9 @@ class ThemePackageManager:
             total = 0
             for asset in manifest["assets"].values():
                 filename = str(asset["file"])
-                asset_url = urljoin(manifest_url, filename)
+                asset_url = str(asset.get("url", "")).strip() or urljoin(
+                    manifest_url, filename
+                )
                 self._validate_url(asset_url)
                 payload, asset_type = self._download(asset_url, MAX_ASSET_BYTES)
                 total += len(payload)

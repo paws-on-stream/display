@@ -169,9 +169,11 @@ def _run_loop(
             if state_manager.consume_clear_request():
                 renderer.clear()
             if state_manager.consume_skip_request():
-                skipped = renderer.skip_current(mode=settings.display_mode)
-                if skipped is not None:
-                    cache.queue_display_ack(*skipped)
+                if _skip_current_message(renderer, cache, mode=settings.display_mode):
+                    # Do not leave an empty display waiting for the regular poll
+                    # interval.  A queued message is rendered on this tick; if the
+                    # local queue is exhausted, fetch its successor immediately.
+                    next_poll_at = now
 
             if last_mode != runtime.mode and runtime.mode == "running":
                 cutoff = runtime.pause_timestamp or runtime.killswitch_timestamp
@@ -183,15 +185,19 @@ def _run_loop(
             last_mode = runtime.mode
 
             if settings_future is not None and settings_future.done():
-                previous_generation = settings.theme_reload_generation
+                previous_settings = settings
                 settings, theme = settings_future.result()
-                if settings.theme_reload_generation != previous_generation:
-                    theme_manager.invalidate(
-                        settings.overlay_theme, settings.overlay_theme_version
-                    )
-                    theme = _resolve_theme(theme_manager, settings)
+                if _theme_package_changed(previous_settings, settings):
+                    if (
+                        settings.theme_reload_generation
+                        != previous_settings.theme_reload_generation
+                    ):
+                        theme_manager.invalidate(
+                            settings.overlay_theme, settings.overlay_theme_version
+                        )
+                        theme = _resolve_theme(theme_manager, settings)
+                    renderer.set_theme(theme)
                 executor.submit(_register_device, api, cfg, settings)
-                renderer.set_theme(theme)
                 settings_future = None
 
             if poll_future is not None and poll_future.done():
@@ -273,6 +279,22 @@ def _run_loop(
             time.sleep(1 / cfg.render_fps)
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _skip_current_message(
+    renderer: DisplayRenderer,
+    cache: MessageCache,
+    *,
+    mode: str,
+) -> bool:
+    """Discard the visible entry and queue its zero-duration display ACK."""
+    skipped = renderer.skip_current(mode=mode)
+    if skipped is None:
+        LOGGER.info("Skip requested, but no message is currently displayed")
+        return False
+    cache.queue_display_ack(*skipped)
+    LOGGER.info("Skipped current message id=%s; polling for a successor", skipped[0])
+    return True
 
 
 def _flush_network_feedback(
@@ -420,6 +442,24 @@ def _resolve_theme(manager: ThemePackageManager, settings: DisplaySettings):
         version=settings.overlay_theme_version,
         manifest_url=settings.overlay_theme_manifest_url,
         font_size_override=settings.overlay_font_size,
+    )
+
+
+def _theme_package_changed(
+    previous: DisplaySettings,
+    current: DisplaySettings,
+) -> bool:
+    """Return whether the source package or an explicit reload changed."""
+    return (
+        previous.overlay_theme,
+        previous.overlay_theme_version,
+        previous.overlay_theme_manifest_url,
+        previous.theme_reload_generation,
+    ) != (
+        current.overlay_theme,
+        current.overlay_theme_version,
+        current.overlay_theme_manifest_url,
+        current.theme_reload_generation,
     )
 
 
