@@ -58,6 +58,7 @@ class Theme:
     ticker_text_color: tuple[int, int, int]
     font_name: str
     font_size: int
+    ticker_font_size: int = 0
     ticker_border_color: tuple[int, int, int] = (0, 0, 0)
     ticker_border_width: int = 0
     ticker_border_radius: int = 0
@@ -378,6 +379,9 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
         ticker_text_color=_parse_rgb(str(ticker_text.get("color", "#ffffff"))),
         font_name=_asset_path(base_dir, default_font.get("file", "freesansbold.ttf")),
         font_size=default_size,
+        ticker_font_size=_safe_font_size(
+            int(ticker_text.get("font_size", default_size)), default_size
+        ),
         ticker_border_color=_safe_rgb(ticker_border.get("color"), fallback=(0, 0, 0)),
         ticker_border_width=_safe_range(
             ticker_border.get("width", 0), fallback=0, minimum=0, maximum=32

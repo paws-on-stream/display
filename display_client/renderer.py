@@ -134,6 +134,8 @@ class DisplayRenderer:
         self._targets: list[_RenderTarget] = []
         self._font = None
         self._font_backend: str | None = None
+        self._ticker_font = None
+        self._ticker_font_backend: str | None = None
         self._frame_assets: tuple[object, object, object] | None = None
         self._ticker_frame_assets: tuple[object, object, object] | None = None
         self._ticker_active_entries: deque[_TickerEntry] = deque()
@@ -146,6 +148,7 @@ class DisplayRenderer:
         )
         self._media_futures: dict[str, Future] = {}
         self._last_mode: str | None = None
+        self._last_ticker_frame_at: float | None = None
         self._close_requested = False
 
     def start(self) -> None:
@@ -293,8 +296,12 @@ class DisplayRenderer:
         self._last_mode = mode
 
         frame_surface = None
+        ticker_motion_px = None
         if mode == "crawling":
             displayed.extend(self._activate_ticker_entries())
+            ticker_motion_px = self._ticker_motion_px(scroll_speed_px)
+        else:
+            self._last_ticker_frame_at = None
 
         show_empty_ticker = mode == "crawling" and self.theme.ticker_always_visible
         if self._targets and (
@@ -302,7 +309,9 @@ class DisplayRenderer:
         ):
             self._screen = self._targets[0]
             if mode == "crawling":
-                frame_surface = self._compose_ticker_surface(scroll_speed_px)
+                frame_surface = self._compose_ticker_surface(
+                    scroll_speed_px, motion_px=ticker_motion_px
+                )
             else:
                 frame_surface = self._compose_chat_surface(
                     now=now, duration_sec=duration_sec
@@ -797,7 +806,12 @@ class DisplayRenderer:
         target_h = max(1, int(surface.get_height() * scale))
         return pygame.transform.smoothscale(surface, (target_w, target_h))
 
-    def _compose_ticker_surface(self, scroll_speed_px: int):
+    def _compose_ticker_surface(
+        self,
+        scroll_speed_px: int,
+        *,
+        motion_px: float | None = None,
+    ):
         panel_w = self._resolve_ticker_panel_width()
         rendered_entries: list[_TickerEntry] = []
         for entry in self._ticker_active_entries:
@@ -805,6 +819,7 @@ class DisplayRenderer:
                 entry.text_surface = self._render_text_surface(
                     f"{entry.message.display_name}: {entry.message.content}",
                     color=self.theme.ticker_text_color,
+                    ticker=True,
                 )
                 if entry.text_surface is None:
                     continue
@@ -818,6 +833,7 @@ class DisplayRenderer:
             rendered_entries,
             panel_w=panel_w,
             scroll_speed_px=scroll_speed_px,
+            motion_px=motion_px,
         )
 
     def _activate_ticker_entries(self) -> list[tuple[str, int]]:
@@ -846,6 +862,7 @@ class DisplayRenderer:
             text_surface = self._render_text_surface(
                 f"{queued.message.display_name}: {queued.message.content}",
                 color=self.theme.ticker_text_color,
+                ticker=True,
             )
             if text_surface is None:
                 continue
@@ -922,12 +939,19 @@ class DisplayRenderer:
     def _reload_font(self) -> None:
         self._font = None
         self._font_backend = None
+        self._ticker_font = None
+        self._ticker_font_backend = None
         self._styled_font_cache.clear()
         if pygame is None:
             return
         try:
             self._font = pygame.font.Font(self.theme.font_name, self.theme.font_size)
             self._font_backend = "font"
+            self._ticker_font = pygame.font.Font(
+                self.theme.font_name,
+                self.theme.ticker_font_size or self.theme.font_size,
+            )
+            self._ticker_font_backend = "font"
             return
         except Exception as exc:
             LOGGER.warning("pygame.font unavailable, falling back to freetype: %s", exc)
@@ -937,6 +961,10 @@ class DisplayRenderer:
             freetype.init()
             self._font = freetype.SysFont(None, self.theme.font_size)
             self._font_backend = "freetype"
+            self._ticker_font = freetype.SysFont(
+                None, self.theme.ticker_font_size or self.theme.font_size
+            )
+            self._ticker_font_backend = "freetype"
         except Exception as exc:
             LOGGER.error("No usable pygame text backend available: %s", exc)
 
@@ -993,13 +1021,15 @@ class DisplayRenderer:
             )
             self._ticker_frame_assets = None
 
-    def _render_text_surface(self, text: str, color=None):
+    def _render_text_surface(self, text: str, color=None, *, ticker: bool = False):
         if color is None:
             color = self.theme.text_color
-        if self._font_backend == "font":
-            return self._font.render(text, True, color)
-        if self._font_backend == "freetype":
-            surface, _ = self._font.render(text, fgcolor=color)
+        font = self._ticker_font if ticker else self._font
+        backend = self._ticker_font_backend if ticker else self._font_backend
+        if backend == "font":
+            return font.render(text, True, color)
+        if backend == "freetype":
+            surface, _ = font.render(text, fgcolor=color)
             return surface
         return None
 
@@ -1046,6 +1076,7 @@ class DisplayRenderer:
             self._ticker_active_entries,
             panel_w=self._resolve_ticker_panel_width(),
             scroll_speed_px=scroll_speed_px,
+            motion_px=self._ticker_motion_px(scroll_speed_px),
         )
         if panel_surface is None:
             return
@@ -1073,6 +1104,7 @@ class DisplayRenderer:
         *,
         panel_w: int,
         scroll_speed_px: int,
+        motion_px: float | None = None,
     ):
         line_heights = [
             entry.text_surface.get_height() for entry in entries if entry.text_surface
@@ -1115,7 +1147,11 @@ class DisplayRenderer:
 
         # The backend value historically meant pixels per 60 Hz update. Scaling
         # preserves the visible crawling speed when production runs at 50 Hz.
-        speed = max(0.0, float(scroll_speed_px)) * 60.0 / self.render_fps
+        speed = (
+            max(0.0, float(scroll_speed_px)) * 60.0 / self.render_fps
+            if motion_px is None
+            else motion_px
+        )
         y_cursor = self.theme.ticker_padding_y
         for entry in entries:
             text_surface = entry.text_surface
@@ -1136,6 +1172,16 @@ class DisplayRenderer:
                 ),
             )
         return panel
+
+    def _ticker_motion_px(self, scroll_speed_px: int) -> float:
+        """Convert the legacy 60-Hz speed setting into a time-based distance."""
+        now = time.monotonic()
+        previous = self._last_ticker_frame_at
+        self._last_ticker_frame_at = now
+        elapsed = 1 / self.render_fps if previous is None else now - previous
+        # Avoid a large jump after a debugger pause or a stalled display server.
+        elapsed = max(0.0, min(elapsed, 0.25))
+        return max(0.0, float(scroll_speed_px)) * 60.0 * elapsed
 
     def _build_ticker_shadow(self, panel_surface):
         if self.theme.ticker_shadow_opacity <= 0 or self.theme.ticker_shadow_blur <= 0:

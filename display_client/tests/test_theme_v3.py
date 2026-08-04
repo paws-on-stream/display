@@ -172,6 +172,17 @@ def test_v3_accepts_pygame_advertised_by_compatibility():
     assert validate_v3_manifest(manifest) is manifest
 
 
+def test_v3_uses_its_ticker_text_font_size(tmp_path):
+    manifest = _manifest()
+    manifest["ticker"]["text"]["font_size"] = 40
+    package = tmp_path / "east13"
+    _write_package(package, manifest)
+
+    theme = load_theme("east13", tmp_path, font_size_override=24)
+
+    assert theme.ticker_font_size == 40
+
+
 def test_download_activates_only_complete_verified_package(tmp_path):
     manifest = _manifest()
     source = THEMES / "east13"

@@ -95,6 +95,17 @@ def test_crawling_speed_preserves_legacy_velocity_at_50_hz():
     assert entry.offset_x == pytest.approx(96.4)
 
 
+def test_crawling_motion_is_time_based_and_preserves_60_hz_velocity(monkeypatch):
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True, render_fps=50)
+    timestamps = iter((100.0, 100.01))
+    monkeypatch.setattr(
+        "display_client.renderer.time.monotonic", lambda: next(timestamps)
+    )
+
+    assert renderer._ticker_motion_px(3) == pytest.approx(3.6)
+    assert renderer._ticker_motion_px(3) == pytest.approx(1.8)
+
+
 def test_empty_crawling_ticker_is_rendered_when_theme_requests_it():
     renderer = DisplayRenderer(
         theme=replace(_theme(), ticker_always_visible=True), dev_mode=True
@@ -283,7 +294,7 @@ def test_crawling_skips_and_acknowledges_non_text_messages(monkeypatch):
     renderer.enqueue_messages(messages)
     rendered_texts = []
 
-    def render_text(text, color=None):
+    def render_text(text, color=None, *, ticker=False):
         rendered_texts.append(text)
         return pygame.Surface((10, 10), pygame.SRCALPHA)
 
@@ -916,7 +927,7 @@ def test_ticker_messages_start_at_beginning_and_disappear(monkeypatch):
 
     seen_texts: list[str] = []
 
-    def fake_render_text_surface(text, color=None):
+    def fake_render_text_surface(text, color=None, *, ticker=False):
         seen_texts.append(text)
         return pygame.Surface((10, 10), pygame.SRCALPHA)
 
@@ -982,7 +993,9 @@ def test_ticker_entries_are_reported_as_displayed_when_finished(monkeypatch):
     monkeypatch.setattr(
         renderer,
         "_render_text_surface",
-        lambda text, color=None: pygame.Surface((10, 10), pygame.SRCALPHA),
+        lambda text, color=None, *, ticker=False: pygame.Surface(
+            (10, 10), pygame.SRCALPHA
+        ),
     )
 
     displayed = renderer.update(duration_sec=100, mode="crawling", scroll_speed_px=1000)
