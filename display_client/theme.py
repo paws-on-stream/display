@@ -197,7 +197,12 @@ def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dic
         1080,
     ):
         raise ThemeValidationError("Theme display profile must be 1920x1080")
-    if str(_require_mapping(data, "rendering").get("renderer", "")) != "pygame":
+    rendering = _require_mapping(data, "rendering")
+    supported_renderers = compatibility.get("supported_renderers", [])
+    renderer_supported = str(rendering.get("renderer", "")) == "pygame" or (
+        isinstance(supported_renderers, list) and "pygame" in supported_renderers
+    )
+    if not renderer_supported:
         raise ThemeValidationError("Theme requires an unsupported renderer")
     theme_id = str(theme_meta.get("id", ""))
     version = str(theme_meta.get("version", ""))

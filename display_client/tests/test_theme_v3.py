@@ -164,6 +164,14 @@ def test_v3_rejects_invalid_ticker_decoration(path, value):
         validate_v3_manifest(manifest)
 
 
+def test_v3_accepts_pygame_advertised_by_compatibility():
+    manifest = _manifest()
+    del manifest["rendering"]["renderer"]
+    manifest["compatibility"] = {"supported_renderers": ["pygame", "web-preview"]}
+
+    assert validate_v3_manifest(manifest) is manifest
+
+
 def test_download_activates_only_complete_verified_package(tmp_path):
     manifest = _manifest()
     source = THEMES / "east13"
