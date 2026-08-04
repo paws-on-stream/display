@@ -1,3 +1,4 @@
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -960,6 +961,7 @@ def test_ticker_messages_start_at_beginning_and_disappear(monkeypatch):
         first.offset_x + first.width + renderer.theme.ticker_padding_x
     )
 
+    renderer._last_ticker_frame_at = time.monotonic() - 1 / renderer.render_fps
     renderer.update(duration_sec=100, mode="crawling", scroll_speed_px=1000)
     assert len(renderer._ticker_active_entries) == 0
 
