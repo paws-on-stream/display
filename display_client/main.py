@@ -283,7 +283,20 @@ def _flush_network_feedback(
     for message_id, duration_actual in cache.get_pending_display_acks():
         try:
             api.mark_displayed(message_id, display_duration_actual=duration_actual)
-        except (httpx.RequestError, httpx.HTTPStatusError):
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                LOGGER.info(
+                    "Displayed message no longer exists upstream; "
+                    "completing local ack id=%s",
+                    message_id,
+                )
+                cache.mark_displayed(message_id)
+                displayed_ids.append(message_id)
+                continue
+            LOGGER.warning("Failed to report displayed message id=%s", message_id)
+            cache.record_display_ack_failure(message_id)
+            continue
+        except httpx.RequestError:
             LOGGER.warning("Failed to report displayed message id=%s", message_id)
             cache.record_display_ack_failure(message_id)
             continue

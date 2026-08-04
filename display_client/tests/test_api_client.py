@@ -2,6 +2,7 @@ import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 
 from display_client.api_client import DisplayApiClient
 
@@ -132,3 +133,20 @@ def test_mark_displayed_identifies_each_display_in_header_and_payload():
         "pi-01",
         "pi-02",
     ]
+
+
+def test_register_device_keeps_404_as_an_error():
+    client = DisplayApiClient(
+        base_url="http://api",
+        api_token="token",
+        device_id="unknown-device",
+        client=httpx.Client(
+            transport=_transport(lambda request: httpx.Response(404, json={}))
+        ),
+    )
+
+    try:
+        with pytest.raises(httpx.HTTPStatusError):
+            client.register_device(hostname="pi")
+    finally:
+        client.close()

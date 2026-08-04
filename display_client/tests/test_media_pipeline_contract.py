@@ -9,6 +9,7 @@ import pytest
 from display_client.api_client import DisplayApiClient
 from display_client.cache import MessageCache
 from display_client.main import _flush_network_feedback
+from display_client.models import DisplayMessage
 
 WEB_HOST = "paws-on-stream.lurky.cat"
 
@@ -84,3 +85,39 @@ def test_web_media_payload_is_displayed_and_acknowledged(
         "device_id": "pi-media-contract",
         "display_duration_actual": 8,
     }
+
+
+def test_missing_displayed_message_is_completed_without_retry(tmp_path):
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/messages/42/displayed/")
+        return httpx.Response(404, json={"detail": "not found"})
+
+    client = DisplayApiClient(
+        base_url=f"https://{WEB_HOST}",
+        api_token="display-token",
+        device_id="pi-media-contract",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    cache = MessageCache(tmp_path / "messages.db")
+    cache.upsert_messages(
+        [
+            DisplayMessage(
+                message_id="42",
+                display_name="Foxy",
+                content="Hello",
+                media_type="text",
+                media_url="",
+                sticker_emoji="",
+                created_at=datetime(2026, 7, 29, tzinfo=UTC),
+            )
+        ]
+    )
+    cache.queue_display_ack("42", 8)
+
+    try:
+        assert _flush_network_feedback(client, cache) == ["42"]
+    finally:
+        client.close()
+
+    assert cache.get_pending_display_acks() == []
+    assert cache.get_recent(limit=1)[0]["displayed"] is True
