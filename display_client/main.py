@@ -168,12 +168,13 @@ def _run_loop(
 
             if state_manager.consume_clear_request():
                 renderer.clear()
-            if state_manager.consume_skip_request():
-                if _skip_current_message(renderer, cache, mode=settings.display_mode):
-                    # Do not leave an empty display waiting for the regular poll
-                    # interval.  A queued message is rendered on this tick; if the
-                    # local queue is exhausted, fetch its successor immediately.
-                    next_poll_at = now
+            if state_manager.consume_skip_request() and _skip_current_message(
+                renderer, cache, mode=settings.display_mode
+            ):
+                # Do not leave an empty display waiting for the regular poll
+                # interval.  A queued message is rendered on this tick; if the
+                # local queue is exhausted, fetch its successor immediately.
+                next_poll_at = now
 
             if last_mode != runtime.mode and runtime.mode == "running":
                 cutoff = runtime.pause_timestamp or runtime.killswitch_timestamp
