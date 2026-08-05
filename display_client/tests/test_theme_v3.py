@@ -4,12 +4,18 @@ import shutil
 from pathlib import Path
 
 import httpx
+import pygame
 import pytest
 
 from display_client.theme import ThemeValidationError, load_theme, validate_v3_manifest
 from display_client.theme_manager import ThemePackageManager
 
 THEMES = Path(__file__).parents[1] / "assets" / "themes"
+
+
+def _font_payload() -> bytes:
+    font_path = Path(pygame.__file__).parent / pygame.font.get_default_font()
+    return font_path.read_bytes()
 
 
 def _manifest() -> dict:
@@ -99,7 +105,10 @@ def _write_package(folder: Path, manifest: dict) -> None:
     folder.mkdir(parents=True)
     (folder / "theme.json").write_text(json.dumps(manifest))
     for asset in manifest["assets"].values():
-        shutil.copy(THEMES / "east13" / asset["file"], folder / asset["file"])
+        if asset.get("type", "image") == "image":
+            shutil.copy(THEMES / "east13" / asset["file"], folder / asset["file"])
+        else:
+            (folder / asset["file"]).write_bytes(b"\x00\x01\x00\x00font-data")
 
 
 def test_east_v3_matches_essential_v2_layout(tmp_path):
@@ -130,6 +139,97 @@ def test_v3_rejects_unknown_template_field_and_traversal():
     manifest["chat"]["template"]["elements"][0]["field"] = "python"
     with pytest.raises(ThemeValidationError):
         validate_v3_manifest(manifest)
+
+
+def test_v3_loads_a_declared_font_asset(tmp_path):
+    manifest = _manifest()
+    font_payload = _font_payload()
+    manifest["assets"]["open_sans_bold"] = {
+        "type": "font",
+        "file": "OpenSans-Bold.ttf",
+        "format": "ttf",
+        "sha256": hashlib.sha256(font_payload).hexdigest(),
+    }
+    manifest["fonts"]["default"] = {"asset": "open_sans_bold", "size": 24}
+    _write_package(tmp_path / "east13", manifest)
+
+    theme = load_theme("east13", tmp_path, font_size_override=24)
+
+    assert Path(theme.font_name).name == "OpenSans-Bold.ttf"
+
+
+def test_v3_rejects_image_as_a_font_asset():
+    manifest = _manifest()
+    manifest["fonts"]["default"] = {"asset": "chat_top", "size": 24}
+
+    with pytest.raises(ThemeValidationError, match="font asset"):
+        validate_v3_manifest(manifest)
+
+
+def test_font_download_requires_matching_mime_type_and_signature(tmp_path):
+    manifest = _manifest()
+    font_payload = _font_payload()
+    manifest["assets"]["open_sans_bold"] = {
+        "type": "font",
+        "file": "OpenSans-Bold.ttf",
+        "format": "ttf",
+        "sha256": hashlib.sha256(font_payload).hexdigest(),
+    }
+    manifest["fonts"]["default"] = {"asset": "open_sans_bold", "size": 24}
+
+    def handler(request: httpx.Request):
+        if request.url.path.endswith("theme.json"):
+            return httpx.Response(
+                200,
+                json=manifest,
+                headers={"Content-Type": "application/json"},
+            )
+        filename = request.url.path.rsplit("/", 1)[-1]
+        if filename == "OpenSans-Bold.ttf":
+            return httpx.Response(
+                200,
+                content=font_payload,
+                headers={"Content-Type": "font/ttf"},
+            )
+        return httpx.Response(
+            200,
+            content=(THEMES / "east13" / filename).read_bytes(),
+            headers={"Content-Type": "image/png"},
+        )
+
+    manager = ThemePackageManager(
+        local_theme_dir=THEMES,
+        cache_dir=tmp_path,
+        allowed_hosts=("themes.example",),
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    theme = manager.resolve(
+        theme_id="east13",
+        version="3.0.0",
+        manifest_url="https://themes.example/east13/theme.json",
+    )
+
+    assert Path(theme.font_name).name == "OpenSans-Bold.ttf"
+
+
+def test_font_asset_rejects_wrong_mime_type_or_signature(tmp_path):
+    manager = ThemePackageManager(local_theme_dir=THEMES, cache_dir=tmp_path)
+    payload = _font_payload()
+    asset = {
+        "type": "font",
+        "file": "OpenSans-Bold.ttf",
+        "format": "ttf",
+        "sha256": hashlib.sha256(payload).hexdigest(),
+    }
+
+    with pytest.raises(ThemeValidationError, match="Content-Type"):
+        manager._verify_asset(payload, asset, "application/octet-stream")
+    invalid_payload = b"not-a-font"
+    invalid_asset = asset | {
+        "sha256": hashlib.sha256(invalid_payload).hexdigest(),
+    }
+    with pytest.raises(ThemeValidationError, match="signature"):
+        manager._verify_asset(invalid_payload, invalid_asset, "font/ttf")
 
 
 def test_v3_rejects_non_boolean_ticker_visibility():

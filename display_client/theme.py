@@ -217,7 +217,12 @@ def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dic
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", str(asset_id)):
             raise ThemeValidationError(f"Invalid asset id: {asset_id}")
         asset = raw_asset if isinstance(raw_asset, dict) else {}
-        required = {"file", "format", "width", "height", "alpha", "sha256"}
+        asset_type = str(asset.get("type", "image")).lower()
+        if asset_type not in {"image", "font"}:
+            raise ThemeValidationError(f"Unsupported asset type: {asset_id}")
+        required = {"file", "format", "sha256"}
+        if asset_type == "image":
+            required |= {"width", "height", "alpha"}
         if required - asset.keys():
             raise ThemeValidationError(f"Incomplete asset declaration: {asset_id}")
         filename = str(asset["file"])
@@ -225,11 +230,16 @@ def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dic
         if filename in filenames:
             raise ThemeValidationError("Asset filenames must be unique")
         filenames.add(filename)
-        if str(asset["format"]).lower() not in {"png", "webp"}:
+        asset_format = str(asset["format"]).lower()
+        allowed_formats = {"png", "webp"} if asset_type == "image" else {"ttf", "otf"}
+        if asset_format not in allowed_formats:
             raise ThemeValidationError(f"Unsupported asset format: {asset_id}")
         if not re.fullmatch(r"[0-9a-fA-F]{64}", str(asset["sha256"])):
             raise ThemeValidationError(f"Invalid asset checksum: {asset_id}")
-        if not (1 <= int(asset["width"]) <= 4096 and 1 <= int(asset["height"]) <= 4096):
+        if asset_type == "image" and not (
+            1 <= int(asset["width"]) <= 4096
+            and 1 <= int(asset["height"]) <= 4096
+        ):
             raise ThemeValidationError(f"Invalid asset dimensions: {asset_id}")
     chat = _require_mapping(data, "chat")
     frame = _mapping(_mapping(chat.get("background")).get("frame"))
@@ -253,6 +263,13 @@ def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dic
     if "always_visible" in ticker and not isinstance(ticker["always_visible"], bool):
         raise ThemeValidationError("ticker.always_visible must be a boolean")
     _validate_ticker_decoration(ticker)
+    default_font = _mapping(_mapping(data["fonts"]).get("default"))
+    font_asset = default_font.get("asset")
+    if font_asset is not None:
+        if not isinstance(font_asset, str) or font_asset not in assets:
+            raise ThemeValidationError("Font must reference a declared asset")
+        if _mapping(assets[font_asset]).get("type") != "font":
+            raise ThemeValidationError("Font reference must point to a font asset")
     if theme_path is not None:
         for asset in assets.values():
             candidate = (theme_path.parent / str(asset["file"])).resolve()
@@ -279,6 +296,8 @@ def _load_v3_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
         default_font.get("asset", default_font.get("file", "freesansbold.ttf"))
     )
     if font_ref in assets:
+        if _mapping(assets[font_ref]).get("type") != "font":
+            raise ThemeValidationError("Font reference must point to a font asset")
         default_font["file"] = _mapping(assets[font_ref])["file"]
     elif font_ref != "freesansbold.ttf":
         raise ThemeValidationError("Font must reference a declared asset")

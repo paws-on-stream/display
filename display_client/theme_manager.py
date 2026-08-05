@@ -168,11 +168,7 @@ class ThemePackageManager:
         for asset in manifest["assets"].values():
             filename = str(asset["file"])
             payload = (package_dir / filename).read_bytes()
-            self._verify_asset(
-                payload,
-                asset,
-                f"image/{str(asset['format']).lower()}",
-            )
+            self._verify_asset(payload, asset, None)
 
     def _activate(self, theme_root: Path, version: str) -> None:
         pointer = theme_root / "current.json"
@@ -193,7 +189,10 @@ class ThemePackageManager:
 
     def _download(self, url: str, limit: int) -> tuple[bytes, str]:
         headers = self.request_headers | {
-            "Accept": "application/json,image/png,image/webp"
+            "Accept": (
+                "application/json,image/png,image/webp,font/ttf,font/otf,"
+                "application/font-sfnt"
+            )
         }
         with self.client.stream("GET", url, headers=headers) as response:
             response.raise_for_status()
@@ -211,12 +210,29 @@ class ThemePackageManager:
                 chunks.append(chunk)
             return b"".join(chunks), response.headers.get("Content-Type", "")
 
-    def _verify_asset(self, payload: bytes, asset: dict, content_type: str) -> None:
+    def _verify_asset(
+        self, payload: bytes, asset: dict, content_type: str | None
+    ) -> None:
         expected_format = str(asset["format"]).lower()
-        if content_type.split(";", 1)[0].lower() != f"image/{expected_format}":
+        asset_type = str(asset.get("type", "image")).lower()
+        expected_types = {
+            "png": {"image/png"},
+            "webp": {"image/webp"},
+            "ttf": {"font/ttf", "application/font-sfnt", "application/x-font-ttf"},
+            "otf": {"font/otf", "application/font-sfnt", "application/x-font-opentype"},
+        }
+        received_type = (
+            content_type.split(";", 1)[0].lower() if content_type is not None else ""
+        )
+        if content_type is not None and received_type not in expected_types.get(
+            expected_format, set()
+        ):
             raise ThemeValidationError("Theme asset has invalid Content-Type")
         if hashlib.sha256(payload).hexdigest() != str(asset["sha256"]).lower():
             raise ThemeValidationError("Theme asset checksum mismatch")
+        if asset_type == "font":
+            self._verify_font(payload, expected_format)
+            return
         from io import BytesIO
 
         try:
@@ -233,6 +249,27 @@ class ThemePackageManager:
                     raise ThemeValidationError("Theme asset alpha metadata mismatch")
         except (OSError, ValueError) as exc:
             raise ThemeValidationError("Theme asset is not a valid image") from exc
+
+    @staticmethod
+    def _verify_font(payload: bytes, expected_format: str) -> None:
+        """Check a font signature and parse it before activating the package."""
+        signature = payload[:4]
+        valid = (
+            (expected_format == "ttf" and signature == b"\x00\x01\x00\x00")
+            or (expected_format == "otf" and signature == b"OTTO")
+        )
+        if not valid:
+            raise ThemeValidationError("Theme font signature does not match format")
+        from io import BytesIO
+
+        try:
+            import pygame
+
+            if not pygame.font.get_init():
+                pygame.font.init()
+            pygame.font.Font(BytesIO(payload), 12)
+        except Exception as exc:
+            raise ThemeValidationError("Theme font cannot be loaded by pygame") from exc
 
     def _validate_url(self, url: str) -> None:
         parsed = urlparse(url)
