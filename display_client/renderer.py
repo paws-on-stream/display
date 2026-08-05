@@ -559,15 +559,28 @@ class DisplayRenderer:
                     lines[-1].append((rendered, strike))
                     line_widths[-1] += rendered.get_width()
 
-        line_height = max(1, element.font_size + element.line_spacing)
+        # A font's rendered glyphs can be taller than its requested point size
+        # (notably with bundled OpenType fonts).  Size each line from its actual
+        # surfaces so descenders such as "y" and "g" are never clipped.
+        fallback_line_height = max(1, element.font_size)
+        line_heights = [
+            max(
+                fallback_line_height,
+                *(rendered.get_height() for rendered, _ in line),
+            )
+            for line in lines
+        ]
         width = max(1, min(max_width, max(line_widths, default=1)))
         output = pygame.Surface(
-            (width, max(1, len(lines) * line_height)),
+            (
+                width,
+                max(1, sum(line_heights) + len(lines) * element.line_spacing),
+            ),
             pygame.SRCALPHA,
         )
+        y = 0
         for line_index, line in enumerate(lines):
             x = 0
-            y = line_index * line_height
             for rendered, strike in line:
                 output.blit(rendered, (x, y))
                 if strike:
@@ -579,6 +592,7 @@ class DisplayRenderer:
                         2,
                     )
                 x += rendered.get_width()
+            y += line_heights[line_index] + element.line_spacing
         return output
 
     def _styled_font(self, size: int, *, bold: bool, italic: bool, code: bool):

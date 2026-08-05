@@ -10,7 +10,7 @@ from PIL import Image
 
 from display_client.models import DisplayMessage
 from display_client.renderer import DisplayRenderer
-from display_client.theme import Theme
+from display_client.theme import ChatElement, Theme
 
 
 def _theme() -> Theme:
@@ -57,6 +57,24 @@ def test_renderer_enqueues_messages():
     renderer.enqueue_messages([_message("1"), _message("2")])
     displayed = renderer.update(duration_sec=100, mode="chat")
     assert displayed == []
+
+
+def test_template_text_uses_rendered_glyph_height_to_avoid_clipping(monkeypatch):
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    glyph = pygame.Surface((10, 40), pygame.SRCALPHA)
+    font = SimpleNamespace(render=lambda *_: glyph)
+    element = ChatElement(
+        field="content",
+        color=(255, 255, 255),
+        font_size=24,
+        wrap=True,
+        line_spacing=4,
+    )
+    monkeypatch.setattr(renderer, "_styled_font", lambda *_, **__: font)
+
+    surface = renderer._render_markup_surface("y", element=element, max_width=100)
+
+    assert surface.get_height() == 44
 
 
 def test_segmented_vertical_frame_tiles_middle_and_keeps_cap_heights():
