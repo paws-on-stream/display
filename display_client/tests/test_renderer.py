@@ -136,6 +136,18 @@ def test_ticker_width_compensates_for_its_scale():
     assert renderer._resolve_ticker_panel_width() == 300
 
 
+def test_luma_mask_preserves_alpha_for_fade_synchronization():
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    source = pygame.Surface((2, 1), pygame.SRCALPHA)
+    source.set_at((0, 0), (32, 64, 96, 128))
+    source.set_at((1, 0), (0, 0, 0, 0))
+
+    luma = renderer._to_luma_mask(source)
+
+    assert luma.get_at((0, 0)) == (255, 255, 255, 128)
+    assert luma.get_at((1, 0)).a == 0
+
+
 def test_skip_current_discards_only_the_front_chat_entry():
     renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
     renderer.enqueue_messages([_message("first"), _message("second")])

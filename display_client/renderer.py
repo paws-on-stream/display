@@ -1033,11 +1033,12 @@ class DisplayRenderer:
     def _to_luma_mask(self, surface):
         if not pygame:
             return surface
-        mask = pygame.mask.from_surface(surface, threshold=1)
-        return mask.to_surface(
-            setcolor=(255, 255, 255, 255),
-            unsetcolor=(0, 0, 0, 255),
-        )
+        # Keep the source alpha so fade animations stay frame-synchronous with
+        # the normal program output.  Only the RGB channels become white,
+        # turning every visible pixel into luma key material.
+        luma = surface.copy()
+        luma.fill((255, 255, 255), special_flags=pygame.BLEND_RGB_MAX)
+        return luma
 
     def _render_chat_entry(self, entry: _RenderEntry) -> None:
         if not pygame or not self._screen:
