@@ -237,8 +237,7 @@ def validate_v3_manifest(data: object, *, theme_path: Path | None = None) -> dic
         if not re.fullmatch(r"[0-9a-fA-F]{64}", str(asset["sha256"])):
             raise ThemeValidationError(f"Invalid asset checksum: {asset_id}")
         if asset_type == "image" and not (
-            1 <= int(asset["width"]) <= 4096
-            and 1 <= int(asset["height"]) <= 4096
+            1 <= int(asset["width"]) <= 4096 and 1 <= int(asset["height"]) <= 4096
         ):
             raise ThemeValidationError(f"Invalid asset dimensions: {asset_id}")
     chat = _require_mapping(data, "chat")

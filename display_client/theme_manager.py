@@ -254,9 +254,8 @@ class ThemePackageManager:
     def _verify_font(payload: bytes, expected_format: str) -> None:
         """Check a font signature and parse it before activating the package."""
         signature = payload[:4]
-        valid = (
-            (expected_format == "ttf" and signature == b"\x00\x01\x00\x00")
-            or (expected_format == "otf" and signature == b"OTTO")
+        valid = (expected_format == "ttf" and signature == b"\x00\x01\x00\x00") or (
+            expected_format == "otf" and signature == b"OTTO"
         )
         if not valid:
             raise ThemeValidationError("Theme font signature does not match format")
