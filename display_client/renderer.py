@@ -454,14 +454,21 @@ class DisplayRenderer:
         if media_surface is None:
             return text_surface
         if text_surface is None:
-            content_w = media_surface.get_width()
+            content_w = max(media_surface.get_width(), self._media_content_width())
             content_h = media_surface.get_height() + bottom_spacer
             surface = pygame.Surface((content_w, content_h), flags=pygame.SRCALPHA)
-            surface.blit(media_surface, (0, 0))
+            surface.blit(
+                media_surface,
+                ((content_w - media_surface.get_width()) // 2, 0),
+            )
             return surface
 
         gap = max(8, self.theme.frame_padding_y)
-        content_w = max(media_surface.get_width(), text_surface.get_width())
+        content_w = max(
+            media_surface.get_width(),
+            text_surface.get_width(),
+            self._media_content_width(),
+        )
         content_h = (
             +text_surface.get_height()
             + gap
@@ -514,6 +521,8 @@ class DisplayRenderer:
                 for block, element in blocks
             ),
         )
+        if any(element.field == "media" for _, element in blocks):
+            content_w = max(content_w, self._media_content_width())
         content_h = sum(
             block.get_height() + element.margin_top + element.margin_bottom
             for block, element in blocks
@@ -848,7 +857,7 @@ class DisplayRenderer:
     ):
         if not self._screen:
             return surface.get_size()
-        max_w = max(80, self.theme.chat_max_width - self.theme.frame_padding_x * 2)
+        max_w = self._media_content_width()
         max_h = self.theme.media_max_height
         if max_width:
             max_w = min(max_w, max_width)
@@ -861,6 +870,9 @@ class DisplayRenderer:
             max(1, round(surface.get_width() * scale)),
             max(1, round(surface.get_height() * scale)),
         )
+
+    def _media_content_width(self) -> int:
+        return max(80, self.theme.chat_max_width - self.theme.frame_padding_x * 2)
 
     def _fit_media_surface(
         self,

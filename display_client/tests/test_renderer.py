@@ -183,7 +183,7 @@ def test_template_centers_media_regardless_of_its_declared_alignment(monkeypatch
     monkeypatch.setattr(
         renderer,
         "_render_markup_surface",
-        lambda *_args, **_kwargs: pygame.Surface((610, 10), pygame.SRCALPHA),
+        lambda *_args, **_kwargs: pygame.Surface((100, 10), pygame.SRCALPHA),
     )
     monkeypatch.setattr(
         renderer,
@@ -193,8 +193,25 @@ def test_template_centers_media_regardless_of_its_declared_alignment(monkeypatch
 
     surface = renderer._compose_template_content_surface(_message("media"))
 
-    assert surface.get_at((205, 10)) == (255, 0, 0, 255)
+    assert surface.get_width() == 578
+    assert surface.get_at((189, 10)) == (255, 0, 0, 255)
     assert surface.get_at((0, 10)).a == 0
+
+
+def test_media_only_legacy_content_centers_a_narrow_sticker(monkeypatch):
+    renderer = DisplayRenderer(
+        theme=replace(_theme(), chat_max_width=700, frame_padding_x=45),
+        dev_mode=True,
+    )
+    media = pygame.Surface((200, 100), pygame.SRCALPHA)
+    media.fill((255, 0, 0, 255))
+    monkeypatch.setattr(renderer, "_load_message_media_surface", lambda _: media)
+    message = replace(_message("sticker"), media_type="sticker")
+
+    surface = renderer._compose_message_content_surface(message)
+
+    assert surface.get_width() == 610
+    assert surface.get_at((205, 0)) == (255, 0, 0, 255)
 
 
 def test_segmented_vertical_frame_tiles_middle_and_keeps_cap_heights():
@@ -860,8 +877,8 @@ def test_chat_mode_renders_media_and_caption_together(monkeypatch):
     assert displayed == []
     assert target.blit_surface.get_width() >= 60
     assert target.blit_surface.get_height() > 20
-    assert target.blit_surface.get_at((16, 10))[:3] == (255, 0, 0)
-    assert target.blit_surface.get_at((28, 28))[:3] == (0, 0, 255)
+    assert target.blit_surface.get_at((320, 10))[:3] == (255, 0, 0)
+    assert target.blit_surface.get_at((330, 30))[:3] == (0, 0, 255)
 
 
 def test_media_surface_is_scaled_to_fit_bubble(monkeypatch):
