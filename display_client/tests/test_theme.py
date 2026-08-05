@@ -258,3 +258,4 @@ def test_local_east13_defines_ticker_decoration():
     assert theme.ticker_shadow_opacity == 0.35
     assert theme.ticker_shadow_offset_y == 12
     assert theme.ticker_shadow_blur == 32
+    assert theme.media_max_height == 400

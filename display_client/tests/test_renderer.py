@@ -126,6 +126,77 @@ def test_sticker_emoji_uses_large_offline_emoji_surface():
     assert surface.get_size() == (194, 194)
 
 
+def test_media_fills_east_bubble_width_and_preserves_aspect_ratio():
+    renderer = DisplayRenderer(
+        theme=replace(_theme(), frame_padding_x=45, media_max_height=400),
+        dev_mode=True,
+    )
+    renderer._screen = type("Screen", (), {"get_height": lambda self: 1080})()
+
+    target = renderer._media_target_size(pygame.Surface((1600, 900)))
+
+    assert target == (610, 343)
+
+
+def test_portrait_media_is_limited_by_theme_height():
+    renderer = DisplayRenderer(
+        theme=replace(_theme(), frame_padding_x=45, media_max_height=400),
+        dev_mode=True,
+    )
+    renderer._screen = type("Screen", (), {"get_height": lambda self: 1080})()
+
+    target = renderer._media_target_size(pygame.Surface((600, 1200)))
+
+    assert target == (200, 400)
+
+
+def test_animated_media_frames_share_one_target_size():
+    renderer = DisplayRenderer(
+        theme=replace(_theme(), frame_padding_x=45, media_max_height=400),
+        dev_mode=True,
+    )
+    renderer._screen = type("Screen", (), {"get_height": lambda self: 1080})()
+    target = renderer._media_target_size(pygame.Surface((1600, 900)))
+
+    frames = [
+        renderer._fit_media_surface(pygame.Surface((1600, 900)), target_size=target),
+        renderer._fit_media_surface(pygame.Surface((1600, 900)), target_size=target),
+    ]
+
+    assert [frame.get_size() for frame in frames] == [(610, 343), (610, 343)]
+
+
+def test_template_centers_media_regardless_of_its_declared_alignment(monkeypatch):
+    media = pygame.Surface((200, 100), pygame.SRCALPHA)
+    media.fill((255, 0, 0, 255))
+    renderer = DisplayRenderer(
+        theme=replace(
+            _theme(),
+            chat_max_width=610,
+            chat_elements=(
+                ChatElement("display_name", (255, 255, 255), 24),
+                ChatElement("media", (255, 255, 255), 24, alignment="left"),
+            ),
+        ),
+        dev_mode=True,
+    )
+    monkeypatch.setattr(
+        renderer,
+        "_render_markup_surface",
+        lambda *_args, **_kwargs: pygame.Surface((610, 10), pygame.SRCALPHA),
+    )
+    monkeypatch.setattr(
+        renderer,
+        "_load_message_media_surface",
+        lambda *_args, **_kwargs: media,
+    )
+
+    surface = renderer._compose_template_content_surface(_message("media"))
+
+    assert surface.get_at((205, 10)) == (255, 0, 0, 255)
+    assert surface.get_at((0, 10)).a == 0
+
+
 def test_segmented_vertical_frame_tiles_middle_and_keeps_cap_heights():
     renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
     top = pygame.Surface((2, 2), pygame.SRCALPHA)

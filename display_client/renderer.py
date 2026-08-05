@@ -276,6 +276,7 @@ class DisplayRenderer:
             self._reload_font()
             self._reload_frame_assets()
             self._emoji_surface_cache.clear()
+            self._media_surface_cache.clear()
             for entry in self._ticker_active_entries:
                 entry.text_surface = None
 
@@ -480,7 +481,11 @@ class DisplayRenderer:
         for element in self.theme.chat_elements:
             block = None
             if element.field == "media":
-                block = self._load_message_media_surface(message)
+                block = self._load_message_media_surface(
+                    message,
+                    max_width=element.max_width,
+                    max_height=element.max_height,
+                )
             else:
                 value = {
                     "display_name": message.display_name,
@@ -519,9 +524,10 @@ class DisplayRenderer:
         for block, element in blocks:
             y += element.margin_top
             available_w = content_w - element.margin_left - element.margin_right
-            if element.alignment == "center":
+            alignment = "center" if element.field == "media" else element.alignment
+            if alignment == "center":
                 x = element.margin_left + (available_w - block.get_width()) // 2
-            elif element.alignment == "right":
+            elif alignment == "right":
                 x = content_w - element.margin_right - block.get_width()
             else:
                 x = element.margin_left
@@ -666,26 +672,33 @@ class DisplayRenderer:
             return bottom.get_height()
         return max(16, self.theme.frame_padding_y * 2)
 
-    def _load_message_media_surface(self, message: DisplayMessage):
+    def _load_message_media_surface(
+        self,
+        message: DisplayMessage,
+        *,
+        max_width: int = 0,
+        max_height: int = 0,
+    ):
         if message.media_type not in {"photo", "gif", "sticker"}:
             return None
 
-        cache_key = message.media_url or f"sticker:{message.sticker_emoji}"
+        source_key = message.media_url or f"sticker:{message.sticker_emoji}"
+        cache_key = f"{source_key}:{max_width}:{max_height}"
         if cache_key in self._media_surface_cache:
             cached = self._media_surface_cache[cache_key]
             return cached.current() if isinstance(cached, _AnimatedSurface) else cached
 
         surface = None
         if message.media_url:
-            future = self._media_futures.get(cache_key)
+            future = self._media_futures.get(source_key)
             if future is None:
-                self._media_futures[cache_key] = self._media_executor.submit(
+                self._media_futures[source_key] = self._media_executor.submit(
                     self._fetch_webp_frames, message.media_url
                 )
                 return None
             if not future.done():
                 return None
-            self._media_futures.pop(cache_key, None)
+            self._media_futures.pop(source_key, None)
             try:
                 decoded = future.result()
             except Exception as exc:
@@ -706,13 +719,23 @@ class DisplayRenderer:
         if surface is None:
             return None
 
+        is_emoji_fallback = not message.media_url and bool(message.sticker_emoji)
         if isinstance(surface, _AnimatedSurface):
+            target_size = self._media_target_size(
+                surface.frames[0], max_width=max_width, max_height=max_height
+            )
             surface.frames = [
-                self._fit_media_surface(frame) for frame in surface.frames
+                self._fit_media_surface(frame, target_size=target_size)
+                for frame in surface.frames
             ]
             self._media_surface_cache[cache_key] = surface
             return surface.current()
-        surface = self._fit_media_surface(surface)
+        surface = self._fit_media_surface(
+            surface,
+            fill_width=not is_emoji_fallback,
+            max_width=max_width,
+            max_height=max_height,
+        )
         self._media_surface_cache[cache_key] = surface
         return surface
 
@@ -815,17 +838,50 @@ class DisplayRenderer:
             path.unlink(missing_ok=True)
             total -= size
 
-    def _fit_media_surface(self, surface):
+    def _media_target_size(
+        self,
+        surface,
+        *,
+        fill_width: bool = True,
+        max_width: int = 0,
+        max_height: int = 0,
+    ):
+        if not self._screen:
+            return surface.get_size()
+        max_w = max(80, self.theme.chat_max_width - self.theme.frame_padding_x * 2)
+        max_h = self.theme.media_max_height
+        if max_width:
+            max_w = min(max_w, max_width)
+        if max_height:
+            max_h = min(max_h, max_height)
+        scale = min(max_w / surface.get_width(), max_h / surface.get_height())
+        if not fill_width:
+            scale = min(1.0, scale)
+        return (
+            max(1, round(surface.get_width() * scale)),
+            max(1, round(surface.get_height() * scale)),
+        )
+
+    def _fit_media_surface(
+        self,
+        surface,
+        *,
+        fill_width: bool = True,
+        max_width: int = 0,
+        max_height: int = 0,
+        target_size=None,
+    ):
         if not pygame or not self._screen:
             return surface
-        max_w = max(80, int(self._screen.get_width() * 0.38))
-        max_h = max(60, int(self._screen.get_height() * 0.18))
-        if surface.get_width() <= max_w and surface.get_height() <= max_h:
+        target_size = target_size or self._media_target_size(
+            surface,
+            fill_width=fill_width,
+            max_width=max_width,
+            max_height=max_height,
+        )
+        if surface.get_size() == target_size:
             return surface
-        scale = min(max_w / surface.get_width(), max_h / surface.get_height())
-        target_w = max(1, int(surface.get_width() * scale))
-        target_h = max(1, int(surface.get_height() * scale))
-        return pygame.transform.smoothscale(surface, (target_w, target_h))
+        return pygame.transform.smoothscale(surface, target_size)
 
     def _compose_ticker_surface(self, scroll_speed_px: int):
         panel_w = self._resolve_ticker_panel_width()

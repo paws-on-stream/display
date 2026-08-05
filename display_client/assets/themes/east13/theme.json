@@ -24,7 +24,7 @@
     "styles": {
       "name": { "color": "#7c5cff", "font_size": 26, "bold": true },
       "message": { "color": "#000000", "font_size": 24, "wrap": true, "line_spacing": 4 },
-      "media": { "alignment": "center", "max_width": 600, "max_height": 300 }
+      "media": { "alignment": "center", "max_width": 610, "max_height": 400 }
     },
     "animation": { "fade_in_ms": 300, "hold_ms": null, "fade_out_ms": 300 }
   },
@@ -41,5 +41,6 @@
     "padding": { "x": 45, "y": 8 },
     "separator": "  •  "
   },
+  "media": { "max_height": 400 },
   "luma": { "mode": "opaque-content" }
 }

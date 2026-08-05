@@ -89,6 +89,7 @@ class Theme:
     chat_max_width: int = 700
     chat_max_visible_messages: int = 1
     chat_gap: int = 16
+    media_max_height: int = 300
     chat_elements: tuple[ChatElement, ...] = ()
     fade_in_ms: int = 300
     fade_out_ms: int = 300
@@ -327,6 +328,7 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
     template = _mapping(chat.get("template"))
     styles = _mapping(chat.get("styles"))
     animation = _mapping(chat.get("animation"))
+    media = _mapping(data.get("media"))
     ticker = _mapping(data.get("ticker"))
     ticker_position = _mapping(ticker.get("position"))
     ticker_background = _mapping(ticker.get("background"))
@@ -444,6 +446,15 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
             1, min(4, int(chat.get("max_visible_messages", 1)))
         ),
         chat_gap=_safe_padding(chat.get("gap_between_messages", 16), fallback=16),
+        media_max_height=_safe_range(
+            media.get(
+                "max_height",
+                _mapping(styles.get("media")).get("max_height", 300),
+            ),
+            fallback=300,
+            minimum=60,
+            maximum=1080,
+        ),
         chat_elements=tuple(elements),
         fade_in_ms=max(0, int(animation.get("fade_in_ms", 300))),
         fade_out_ms=max(0, int(animation.get("fade_out_ms", 300))),
