@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 import httpx
 from PIL import Image, ImageSequence, UnidentifiedImageError
 
+from display_client.emoji_assets import EmojiAssets
 from display_client.models import DisplayMessage
 from display_client.theme import Theme
 
@@ -143,6 +144,8 @@ class DisplayRenderer:
         self._ticker_panel_width = 0
         self._media_surface_cache: dict[str, object] = {}
         self._styled_font_cache: dict[tuple[int, bool, bool, bool], object] = {}
+        self._emoji_assets = EmojiAssets()
+        self._emoji_surface_cache: dict[tuple[str, int], object] = {}
         self._media_executor = ThreadPoolExecutor(
             max_workers=2,
             thread_name_prefix="media",
@@ -272,6 +275,9 @@ class DisplayRenderer:
         if pygame:
             self._reload_font()
             self._reload_frame_assets()
+            self._emoji_surface_cache.clear()
+            for entry in self._ticker_active_entries:
+                entry.text_surface = None
 
     def enqueue_messages(self, messages: list[DisplayMessage]) -> None:
         now = datetime.now(tz=UTC)
@@ -546,7 +552,13 @@ class DisplayRenderer:
                     italic=element.italic or italic,
                     code=code,
                 )
-                rendered = font.render(part, True, element.color)
+                rendered = self._render_inline_surface(
+                    part,
+                    color=element.color,
+                    font=font,
+                    backend="font",
+                    emoji_size=element.font_size,
+                )
                 if (
                     element.wrap
                     and lines[-1]
@@ -688,6 +700,7 @@ class DisplayRenderer:
             surface = self._render_text_surface(
                 message.sticker_emoji,
                 color=self.theme.text_color,
+                emoji_size=self._sticker_emoji_size(),
             )
 
         if surface is None:
@@ -1032,17 +1045,99 @@ class DisplayRenderer:
             )
             self._ticker_frame_assets = None
 
-    def _render_text_surface(self, text: str, color=None, *, ticker: bool = False):
+    def _render_text_surface(
+        self,
+        text: str,
+        color=None,
+        *,
+        ticker: bool = False,
+        emoji_size: int | None = None,
+    ):
         if color is None:
             color = self.theme.text_color
         font = self._ticker_font if ticker else self._font
         backend = self._ticker_font_backend if ticker else self._font_backend
-        if backend == "font":
-            return font.render(text, True, color)
-        if backend == "freetype":
-            surface, _ = font.render(text, fgcolor=color)
-            return surface
-        return None
+        size = self.theme.ticker_font_size if ticker else self.theme.font_size
+        return self._render_inline_surface(
+            text,
+            color=color,
+            font=font,
+            backend=backend,
+            emoji_size=emoji_size or size or self.theme.font_size,
+        )
+
+    def _sticker_emoji_size(self) -> int:
+        if not self._screen:
+            return 160
+        return max(64, min(300, int(self._screen.get_height() * 0.18)))
+
+    def _render_inline_surface(
+        self,
+        text: str,
+        *,
+        color,
+        font,
+        backend: str | None,
+        emoji_size: int,
+    ):
+        if font is None or backend is None:
+            return None
+        surfaces: list[object] = []
+        for value, is_emoji in self._emoji_assets.runs(text):
+            if is_emoji:
+                surfaces.append(self._emoji_surface(value, emoji_size))
+                continue
+            if not value:
+                continue
+            if backend == "font":
+                surfaces.append(font.render(value, True, color))
+            elif backend == "freetype":
+                surface, _ = font.render(value, fgcolor=color)
+                surfaces.append(surface)
+        if not surfaces:
+            return None
+        if len(surfaces) == 1:
+            return surfaces[0]
+        width = sum(surface.get_width() for surface in surfaces)
+        height = max(surface.get_height() for surface in surfaces)
+        output = pygame.Surface((max(1, width), max(1, height)), pygame.SRCALPHA)
+        x = 0
+        for surface in surfaces:
+            output.blit(surface, (x, height - surface.get_height()))
+            x += surface.get_width()
+        return output
+
+    def _emoji_surface(self, cluster: str, size: int):
+        key = (cluster, max(1, int(size)))
+        cached = self._emoji_surface_cache.get(key)
+        if cached is not None:
+            return cached
+        path = self._emoji_assets.path_for(cluster)
+        if path is not None:
+            try:
+                source = pygame.image.load(path)
+                surface = pygame.transform.smoothscale(source, (key[1], key[1]))
+            except Exception as exc:
+                LOGGER.warning("Unable to render emoji %s: %s", cluster, exc)
+                surface = self._missing_emoji_surface(key[1])
+        else:
+            LOGGER.info("No bundled emoji asset for %s", cluster)
+            surface = self._missing_emoji_surface(key[1])
+        self._emoji_surface_cache[key] = surface
+        return surface
+
+    @staticmethod
+    def _missing_emoji_surface(size: int):
+        surface = pygame.Surface((size, size), pygame.SRCALPHA)
+        inset = max(1, size // 8)
+        pygame.draw.rect(
+            surface,
+            (150, 150, 150, 255),
+            surface.get_rect().inflate(-inset * 2, -inset * 2),
+            width=max(1, size // 12),
+            border_radius=max(1, size // 8),
+        )
+        return surface
 
     def _to_luma_mask(self, surface):
         if not pygame:

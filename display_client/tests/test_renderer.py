@@ -77,6 +77,55 @@ def test_template_text_uses_rendered_glyph_height_to_avoid_clipping(monkeypatch)
     assert surface.get_height() == 44
 
 
+def test_renderer_renders_color_emoji_inline_with_text():
+    pygame.font.init()
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    renderer._reload_font()
+
+    surface = renderer._render_text_surface("Hallo 🐾")
+
+    assert surface is not None
+    assert surface.get_width() > 24
+    assert surface.get_height() >= 24
+
+
+def test_template_and_ticker_use_the_inline_emoji_renderer():
+    pygame.font.init()
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    renderer._reload_font()
+    element = ChatElement(
+        field="content",
+        color=(255, 255, 255),
+        font_size=24,
+        wrap=True,
+    )
+
+    template_surface = renderer._render_markup_surface(
+        "Hallo 🐾", element=element, max_width=200
+    )
+    ticker_surface = renderer._render_text_surface("Ticker 🐾", ticker=True)
+
+    assert template_surface is not None
+    assert ticker_surface is not None
+
+
+def test_sticker_emoji_uses_large_offline_emoji_surface():
+    pygame.font.init()
+    renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
+    renderer._reload_font()
+    renderer._screen = type(
+        "Screen",
+        (),
+        {"get_width": lambda self: 1920, "get_height": lambda self: 1080},
+    )()
+    message = replace(_message("sticker"), media_type="sticker", sticker_emoji="🐾")
+
+    surface = renderer._load_message_media_surface(message)
+
+    assert surface is not None
+    assert surface.get_size() == (194, 194)
+
+
 def test_segmented_vertical_frame_tiles_middle_and_keeps_cap_heights():
     renderer = DisplayRenderer(theme=_theme(), dev_mode=True)
     top = pygame.Surface((2, 2), pygame.SRCALPHA)
