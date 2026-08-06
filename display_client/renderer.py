@@ -730,6 +730,7 @@ class DisplayRenderer:
 
         is_emoji_fallback = not message.media_url and bool(message.sticker_emoji)
         if isinstance(surface, _AnimatedSurface):
+            source_size = surface.frames[0].get_size()
             target_size = self._media_target_size(
                 surface.frames[0], max_width=max_width, max_height=max_height
             )
@@ -737,13 +738,31 @@ class DisplayRenderer:
                 self._fit_media_surface(frame, target_size=target_size)
                 for frame in surface.frames
             ]
+            LOGGER.info(
+                "Rendered animated %s media: %sx%s -> %sx%s (limits %sx%s)",
+                message.media_type,
+                *source_size,
+                *target_size,
+                self._media_content_width(),
+                self.theme.media_max_height,
+            )
             self._media_surface_cache[cache_key] = surface
             return surface.current()
+        source_size = surface.get_size()
         surface = self._fit_media_surface(
             surface,
             fill_width=not is_emoji_fallback,
             max_width=max_width,
             max_height=max_height,
+        )
+        LOGGER.info(
+            "Rendered %s media: %sx%s -> %sx%s (limits %sx%s%s)",
+            message.media_type,
+            *source_size,
+            *surface.get_size(),
+            self._media_content_width(),
+            self.theme.media_max_height,
+            ", emoji fallback" if is_emoji_fallback else "",
         )
         self._media_surface_cache[cache_key] = surface
         return surface
