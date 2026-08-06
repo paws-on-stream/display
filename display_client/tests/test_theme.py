@@ -259,3 +259,27 @@ def test_local_east13_defines_ticker_decoration():
     assert theme.ticker_shadow_offset_y == 12
     assert theme.ticker_shadow_blur == 32
     assert theme.media_max_height == 400
+
+
+def test_template_media_dimensions_are_not_limited_like_padding(tmp_path):
+    theme_dir = tmp_path / "themes"
+    folder = theme_dir / "east13"
+    folder.mkdir(parents=True)
+    source = Path(__file__).parents[1] / "assets" / "themes" / "east13" / "theme.json"
+    manifest = json.loads(source.read_text(encoding="utf-8"))
+    manifest["chat"]["styles"]["media"] = {
+        "max_width": 810,
+        "max_height": 800,
+    }
+    (folder / "theme.json").write_text(
+        json.dumps(manifest),
+        encoding="utf-8",
+    )
+
+    theme = load_theme("east13", theme_dir, font_size_override=24)
+
+    media_element = next(
+        element for element in theme.chat_elements if element.field == "media"
+    )
+    assert media_element.max_width == 810
+    assert media_element.max_height == 800

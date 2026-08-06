@@ -376,8 +376,8 @@ def _load_v2_theme(data: dict, *, theme_path: Path, font_size_override: int) -> 
                         margins.get("bottom", raw.get("margin_bottom", 0)), fallback=0
                     ),
                     margin_left=_safe_padding(margins.get("left", 0), fallback=0),
-                    max_width=_safe_padding(style.get("max_width", 0), fallback=0),
-                    max_height=_safe_padding(style.get("max_height", 0), fallback=0),
+                    max_width=_safe_dimension(style.get("max_width", 0), fallback=0),
+                    max_height=_safe_dimension(style.get("max_height", 0), fallback=0),
                 )
             )
     if not elements:
@@ -649,6 +649,17 @@ def _safe_padding(value: object, *, fallback: int) -> int:
     except (TypeError, ValueError):
         return fallback
     return max(0, min(parsed, 200))
+
+
+def _safe_dimension(value: object, *, fallback: int) -> int:
+    """Parse a theme surface dimension without applying the padding limit."""
+    if isinstance(value, bool):
+        return fallback
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return max(0, min(parsed, 1920))
 
 
 def _merge_frame(default_data: dict, requested_data: dict) -> dict:
